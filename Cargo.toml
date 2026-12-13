@@ -1,5 +1,20 @@
 [package]
 name = "calculator"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
-description = "A dependency-free command-line expression calculator"
+description = "A graphical calculator for Windows and a command-line expression calculator"
+default-run = "calculator"
+
+[[bin]]
+name = "calculator-gui"
+path = "src/gui/main.rs"
+required-features = ["gui"]
+
+[features]
+gui = ["dep:eframe"]
+
+[dependencies.eframe]
+version = "0.31.1"
+optional = true
+default-features = false
+features = ["accesskit", "default_fonts", "glow"]

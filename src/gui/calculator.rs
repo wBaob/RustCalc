@@ -1,0 +1,451 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operator {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
+
+impl Operator {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Subtract => "−",
+            Self::Multiply => "×",
+            Self::Divide => "÷",
+        }
+    }
+
+    fn apply(self, left: f64, right: f64) -> Result<f64, &'static str> {
+        checked(match self {
+            Self::Add => left + right,
+            Self::Subtract => left - right,
+            Self::Multiply => left * right,
+            Self::Divide if right == 0.0 => return Err("Деление на ноль"),
+            Self::Divide => left / right,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Digit(char),
+    Decimal,
+    Binary(Operator),
+    Equals,
+    Clear,
+    ClearEntry,
+    Backspace,
+    Negate,
+    Percent,
+    Square,
+    Root,
+    Inverse,
+    MemoryClear,
+    MemoryRecall,
+    MemoryAdd,
+    MemorySubtract,
+    MemoryStore,
+}
+
+#[derive(Default)]
+enum Entry {
+    Editing(String),
+    #[default]
+    Empty,
+    Waiting(f64),
+    Result(f64),
+    Error(&'static str),
+}
+
+impl Entry {
+    fn value(&self) -> Option<f64> {
+        match self {
+            Self::Editing(text) => Some(text.parse().expect("complete numeric entry")),
+            Self::Empty => Some(0.0),
+            Self::Waiting(value) | Self::Result(value) => Some(*value),
+            Self::Error(_) => None,
+        }
+    }
+}
+
+pub struct HistoryItem {
+    pub expression: String,
+    pub result: f64,
+}
+
+#[derive(Default)]
+pub struct Calculator {
+    entry: Entry,
+    pending: Option<(f64, Operator)>,
+    repeat: Option<(Operator, f64)>,
+    equation: String,
+    pub memory: Option<f64>,
+    pub history: Vec<HistoryItem>,
+}
+
+impl Calculator {
+    pub fn display(&self) -> String {
+        match &self.entry {
+            Entry::Editing(text) => text.replace('.', ",").replace('-', "−"),
+            Entry::Error(message) => (*message).into(),
+            _ => format_number(self.entry.value().unwrap_or_default()),
+        }
+    }
+
+    pub fn equation(&self) -> &str {
+        &self.equation
+    }
+
+    pub fn number_for_clipboard(&self) -> Option<String> {
+        self.entry.value().map(|_| self.display().replace('−', "-"))
+    }
+
+    pub fn paste_number(&mut self, text: &str) {
+        let normalized = text.trim().replace(',', ".").replace('−', "-");
+        if let Ok(value) = normalized.parse::<f64>() {
+            if value.is_finite() {
+                self.begin_entry();
+                self.entry = Entry::Result(value);
+            }
+        }
+    }
+
+    pub fn recall_history(&mut self, index: usize) {
+        let item = &self.history[index];
+        self.equation.clone_from(&item.expression);
+        self.entry = Entry::Result(item.result);
+        self.pending = None;
+        self.repeat = None;
+    }
+
+    pub fn press(&mut self, action: Action) {
+        match action {
+            Action::Digit(digit) => self.digit(digit),
+            Action::Decimal => self.decimal(),
+            Action::Binary(operator) => self.select_operator(operator),
+            Action::Equals => self.equals(),
+            Action::Clear => self.clear(),
+            Action::ClearEntry => {
+                self.begin_entry();
+                self.entry = Entry::Editing("0".into());
+            }
+            Action::Backspace => {
+                if let Entry::Editing(text) = &mut self.entry {
+                    text.pop();
+                    if text.is_empty() || text == "-" {
+                        text.clear();
+                        text.push('0');
+                    }
+                }
+            }
+            Action::Negate => self.negate(),
+            Action::Percent | Action::Square | Action::Root | Action::Inverse => {
+                self.transform(action);
+            }
+            Action::MemoryClear => self.memory = None,
+            Action::MemoryRecall => {
+                if let Some(value) = self.memory {
+                    self.begin_entry();
+                    self.entry = Entry::Result(value);
+                }
+            }
+            Action::MemoryAdd | Action::MemorySubtract | Action::MemoryStore => {
+                self.update_memory(action);
+            }
+        }
+    }
+
+    fn begin_entry(&mut self) {
+        self.repeat = None;
+        if self.pending.is_none() {
+            self.equation.clear();
+        }
+    }
+
+    fn edit(&mut self) -> &mut String {
+        if !matches!(self.entry, Entry::Editing(_)) {
+            self.begin_entry();
+            self.entry = Entry::Editing("0".into());
+        }
+        let Entry::Editing(text) = &mut self.entry else {
+            unreachable!();
+        };
+        text
+    }
+
+    fn digit(&mut self, digit: char) {
+        let text = self.edit();
+        if text == "0" || text == "-0" {
+            text.pop();
+        }
+        if text.len() < 17 {
+            text.push(digit);
+        }
+    }
+
+    fn decimal(&mut self) {
+        let text = self.edit();
+        if !text.contains('.') {
+            text.push('.');
+        }
+    }
+
+    fn negate(&mut self) {
+        if matches!(
+            self.entry,
+            Entry::Editing(_) | Entry::Empty | Entry::Waiting(_)
+        ) {
+            let text = self.edit();
+            if text.starts_with('-') {
+                text.remove(0);
+            } else {
+                text.insert(0, '-');
+            }
+        } else if let Some(value) = self.entry.value() {
+            self.begin_entry();
+            self.entry = Entry::Result(-value);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entry = Entry::Empty;
+        self.pending = None;
+        self.repeat = None;
+        self.equation.clear();
+    }
+
+    fn error(&mut self, message: &'static str) {
+        self.entry = Entry::Error(message);
+        self.pending = None;
+        self.repeat = None;
+    }
+
+    fn select_operator(&mut self, next: Operator) {
+        let Some(value) = self.entry.value() else {
+            return;
+        };
+        let accumulator = match self.pending {
+            Some((left, _)) if matches!(self.entry, Entry::Waiting(_)) => Ok(left),
+            Some((left, operator)) => operator.apply(left, value),
+            None => Ok(value),
+        };
+        match accumulator {
+            Ok(left) => {
+                self.pending = Some((left, next));
+                self.repeat = None;
+                self.entry = Entry::Waiting(left);
+                self.equation = format!("{} {}", format_number(left), next.symbol());
+            }
+            Err(message) => self.error(message),
+        }
+    }
+
+    fn equals(&mut self) {
+        let Some(value) = self.entry.value() else {
+            return;
+        };
+        let (left, operator, right) = if let Some((left, operator)) = self.pending.take() {
+            (left, operator, value)
+        } else if let Some((operator, right)) = self.repeat {
+            (value, operator, right)
+        } else {
+            self.entry = Entry::Result(value);
+            return;
+        };
+
+        self.equation = format!(
+            "{} {} {} =",
+            format_number(left),
+            operator.symbol(),
+            format_number(right)
+        );
+        match operator.apply(left, right) {
+            Ok(result) => {
+                self.repeat = Some((operator, right));
+                self.entry = Entry::Result(result);
+                self.history.push(HistoryItem {
+                    expression: self.equation.clone(),
+                    result,
+                });
+                if self.history.len() > 100 {
+                    self.history.remove(0);
+                }
+            }
+            Err(message) => self.error(message),
+        }
+    }
+
+    fn transform(&mut self, action: Action) {
+        let Some(value) = self.entry.value() else {
+            return;
+        };
+        let (expression, result) = match action {
+            Action::Percent => {
+                let right = value / 100.0;
+                let result = match self.pending {
+                    Some((left, Operator::Add | Operator::Subtract)) => left * right,
+                    _ => right,
+                };
+                (format!("{}%", format_number(value)), checked(result))
+            }
+            Action::Square => (
+                format!("sqr({})", format_number(value)),
+                checked(value * value),
+            ),
+            Action::Root => (
+                format!("√({})", format_number(value)),
+                checked(value.sqrt()),
+            ),
+            Action::Inverse => (
+                format!("1/({})", format_number(value)),
+                Operator::Divide.apply(1.0, value),
+            ),
+            _ => unreachable!(),
+        };
+        if self.pending.is_none() {
+            self.equation = expression;
+        }
+        self.repeat = None;
+        match result {
+            Ok(result) => self.entry = Entry::Result(result),
+            Err(message) => self.error(message),
+        }
+    }
+
+    fn update_memory(&mut self, action: Action) {
+        let Some(value) = self.entry.value() else {
+            return;
+        };
+        let previous = self.memory.unwrap_or(0.0);
+        let updated = match action {
+            Action::MemoryAdd => previous + value,
+            Action::MemorySubtract => previous - value,
+            Action::MemoryStore => value,
+            _ => unreachable!(),
+        };
+        match checked(updated) {
+            Ok(updated) => self.memory = Some(updated),
+            Err(message) => self.error(message),
+        }
+    }
+}
+
+fn checked(value: f64) -> Result<f64, &'static str> {
+    if value.is_nan() {
+        Err("Недопустимое значение")
+    } else if value.is_infinite() {
+        Err("Слишком большое число")
+    } else {
+        Ok(value)
+    }
+}
+
+pub fn format_number(value: f64) -> String {
+    if value == 0.0 {
+        return "0".into();
+    }
+    // Display 15 significant digits to hide common floating-point artifacts.
+    let scientific = format!("{value:.14e}");
+    let rounded = scientific.parse::<f64>().unwrap_or(value);
+    let display = if !rounded.is_finite() || rounded == 0.0 {
+        format!("{value:e}")
+    } else if !(1.0e-8..1.0e15).contains(&rounded.abs()) {
+        format!("{rounded:e}")
+    } else {
+        rounded.to_string()
+    };
+    display.replace('.', ",").replace('-', "−")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Action::*, Calculator, Operator::*};
+
+    #[test]
+    fn chains_left_to_right_and_repeats_equals() {
+        let mut calculator = Calculator::default();
+        for action in [
+            Digit('2'),
+            Binary(Add),
+            Digit('3'),
+            Binary(Multiply),
+            Digit('4'),
+            Equals,
+        ] {
+            calculator.press(action);
+        }
+        assert_eq!(calculator.display(), "20");
+        calculator.press(Equals);
+        assert_eq!(calculator.display(), "80");
+        assert_eq!(calculator.history.len(), 2);
+        calculator.recall_history(0);
+        assert_eq!(calculator.display(), "20");
+    }
+
+    #[test]
+    fn handles_contextual_percentage_and_memory() {
+        let mut calculator = Calculator::default();
+        for action in [
+            Digit('2'),
+            Digit('0'),
+            Digit('0'),
+            Binary(Add),
+            Digit('1'),
+            Digit('0'),
+            Percent,
+            Equals,
+            MemoryStore,
+            Clear,
+            MemoryRecall,
+        ] {
+            calculator.press(action);
+        }
+        assert_eq!(calculator.display(), "220");
+        calculator.press(MemorySubtract);
+        assert_eq!(calculator.memory, Some(0.0));
+        calculator.press(MemoryClear);
+        assert_eq!(calculator.memory, None);
+    }
+
+    #[test]
+    fn recovers_from_a_division_error_and_keeps_the_left_operand_on_clear_entry() {
+        let mut calculator = Calculator::default();
+        for action in [Digit('4'), Binary(Divide), Digit('0'), Equals] {
+            calculator.press(action);
+        }
+        assert_eq!(calculator.display(), "Деление на ноль");
+        for action in [
+            Digit('7'),
+            Binary(Add),
+            Digit('8'),
+            ClearEntry,
+            Digit('2'),
+            Equals,
+        ] {
+            calculator.press(action);
+        }
+        assert_eq!(calculator.display(), "9");
+    }
+
+    #[test]
+    fn checks_unary_functions_and_decimal_editing() {
+        let mut calculator = Calculator::default();
+        for action in [Digit('8'), Digit('1'), Root, Square, Inverse] {
+            calculator.press(action);
+        }
+        assert_eq!(calculator.display(), "0,0123456790123457");
+        for action in [
+            Clear,
+            Negate,
+            Digit('2'),
+            Decimal,
+            Digit('3'),
+            Digit('4'),
+            Backspace,
+        ] {
+            calculator.press(action);
+        }
+        assert_eq!(calculator.display(), "−2,3");
+    }
+}
