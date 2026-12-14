@@ -1,3 +1,4 @@
+use crate::locale::tr;
 use crate::modes::grid_cell;
 use crate::{caption, control, font, glyph, label, rect, semibold, Palette, Tone};
 use eframe::egui::{self, Align2, Key, Pos2, Rect, Ui, Vec2};
@@ -170,7 +171,7 @@ impl Programmer {
             egui::UiBuilder::new().max_rect(rect(x + 3.0, y + 154.0, w - 6.0, 27.0)),
             |ui| {
                 ui.horizontal(|ui| {
-                    ui.menu_button("Bitwise", |ui| {
+                    ui.menu_button(tr("Bitwise"), |ui| {
                         for op in [Op::And, Op::Or, Op::Xor, Op::Nand, Op::Nor] {
                             if ui.button(op.name()).clicked() {
                                 self.choose(op);
@@ -182,13 +183,13 @@ impl Programmer {
                             ui.close_menu();
                         }
                     });
-                    ui.menu_button("Bit shift", |ui| {
+                    ui.menu_button(tr("Bit shift"), |ui| {
                         for (name, op) in [
                             ("Arithmetic shift", Op::Rsh),
                             ("Logical shift", Op::LogicalRsh),
                             ("Rotate", Op::Ror),
                         ] {
-                            if ui.selectable_value(&mut self.shift, op, name).clicked() {
+                            if ui.selectable_value(&mut self.shift, op, tr(name)).clicked() {
                                 ui.close_menu();
                             }
                         }
@@ -244,7 +245,7 @@ impl Programmer {
             for i in 0..count {
                 let bit = count - 1 - i;
                 let flag = self.value & (1u64 << bit) != 0;
-                let name = format!("Bit {bit}");
+                let name = format!("{} {bit}", if crate::russian() { "Бит" } else { "Bit" });
                 if control(
                     ui,
                     grid_cell(keypad, i, 8, count / 8, 2.0),
@@ -259,8 +260,8 @@ impl Programmer {
             }
         } else {
             let keys = [
-                "«", "»", "CE", "C", "⌫", "A", "B", "%", "÷", "NOT", "C₁", "D", "7", "8", "9", "E",
-                "F", "4", "5", "6", "×", "−", "1", "2", "3", "+", "±", "0", "=", "AND",
+                "A", "«", "»", "C", "⌫", "B", "NOT", "AND", "%", "÷", "C₁", "7", "8", "9", "×",
+                "D", "4", "5", "6", "−", "E", "1", "2", "3", "+", "F", "±", "0", "CE", "=",
             ];
             for (i, text) in keys.into_iter().enumerate() {
                 let digit = if text == "C₁" {

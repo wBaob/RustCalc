@@ -1,9 +1,10 @@
+use crate::locale::tr;
 #[path = "advanced.rs"]
 mod advanced;
 #[path = "units.rs"]
 mod units;
 
-use super::{caption, control, english, font, label, rect, semibold, Page, Palette, Tone};
+use super::{caption, control, font, label, rect, semibold, Page, Palette, Tone};
 use chrono::{Datelike, Days, Months, NaiveDate};
 use eframe::egui::{self, Align2, Key, Rect, RichText, Ui, Vec2};
 use serde::Deserialize;
@@ -85,18 +86,19 @@ impl Converter {
 
     pub fn icon(self) -> &'static str {
         match self {
-            Self::Currency => "\u{e8c8}",
-            Self::Volume => "\u{e7b8}",
+            Self::Currency => "\u{eb0d}",
+            Self::Volume => "\u{f1aa}",
             Self::Length => "\u{ecc6}",
-            Self::Weight => "\u{e96b}",
-            Self::Temperature => "\u{e9ca}",
-            Self::Energy | Self::Power => "\u{e945}",
-            Self::Area => "\u{e9b3}",
-            Self::Speed => "\u{e9ec}",
-            Self::Time => "\u{e823}",
-            Self::Data => "\u{eda2}",
-            Self::Pressure => "\u{e9e9}",
-            Self::Angle => "\u{e945}",
+            Self::Weight => "\u{f4c1}",
+            Self::Temperature => "\u{e7a3}",
+            Self::Energy => "\u{ecad}",
+            Self::Area => "\u{e809}",
+            Self::Speed => "\u{eada}",
+            Self::Time => "\u{e917}",
+            Self::Power => "\u{e945}",
+            Self::Data => "\u{f20f}",
+            Self::Pressure => "\u{ec4a}",
+            Self::Angle => "\u{f515}",
         }
     }
 
@@ -224,7 +226,7 @@ impl Conversion {
                 {
                     self.input = text.trim().replace(',', ".");
                 }
-                egui::Event::Copy if !focus => ui.ctx().copy_text(self.input.clone()),
+                egui::Event::Copy if !focus => ui.ctx().copy_text(crate::decimal(&self.input)),
                 _ => {}
             }
         }
@@ -244,7 +246,7 @@ impl Conversion {
         label(
             ui,
             rect(left, top, bounds.width() - 20.0, 52.0),
-            &self.input,
+            &crate::decimal(&self.input),
             semibold(38.0),
             palette.ink,
             Align2::LEFT_CENTER,
@@ -266,7 +268,7 @@ impl Conversion {
         label(
             ui,
             rect(left, top + 83.0, bounds.width() - 20.0, 52.0),
-            &shown,
+            &crate::decimal(&shown),
             semibold(38.0),
             palette.ink,
             Align2::LEFT_CENTER,
@@ -287,7 +289,7 @@ impl Conversion {
             } else {
                 self.currency
                     .rate_date(self.source, self.target)
-                    .map(|date| format!("Rates as of {date}"))
+                    .map(|date| format!("{} {date}", tr("Rates as of")))
                     .unwrap_or_default()
             };
             label(
@@ -391,11 +393,11 @@ impl Conversion {
 fn combo(ui: &mut Ui, bounds: Rect, id: &str, index: &mut usize, names: &[&str]) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(bounds), |ui| {
         egui::ComboBox::from_id_salt(id)
-            .selected_text(names.get(*index).copied().unwrap_or("Currency"))
+            .selected_text(tr(names.get(*index).copied().unwrap_or("Currency")))
             .width(bounds.width().min(236.0))
             .show_ui(ui, |ui| {
                 for (i, name) in names.iter().enumerate() {
-                    ui.selectable_value(index, i, *name);
+                    ui.selectable_value(index, i, tr(name));
                 }
             });
     });
@@ -536,53 +538,45 @@ impl Dates {
             |ui| {
                 egui::ComboBox::from_id_salt("date-mode")
                     .selected_text(if self.mode == DateMode::Difference {
-                        "Difference between dates"
+                        tr("Difference between dates")
                     } else {
-                        "Add or subtract days"
+                        tr("Add or subtract days")
                     })
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
                             &mut self.mode,
                             DateMode::Difference,
-                            "Difference between dates",
+                            tr("Difference between dates"),
                         );
                         ui.selectable_value(
                             &mut self.mode,
                             DateMode::Shift,
-                            "Add or subtract days",
+                            tr("Add or subtract days"),
                         );
                     });
                 ui.add_space(23.0);
-                ui.label("From");
+                ui.label(tr("From"));
                 ui.add_space(4.0);
-                ui.add(
-                    egui_extras::DatePickerButton::new(&mut self.from)
-                        .id_salt("start")
-                        .format("%A, %B %e, %Y"),
-                );
+                calendar(ui, &mut self.from, "from");
                 ui.add_space(17.0);
                 let output = match self.mode {
                     DateMode::Difference => {
-                        ui.label("To");
+                        ui.label(tr("To"));
                         ui.add_space(4.0);
-                        ui.add(
-                            egui_extras::DatePickerButton::new(&mut self.to)
-                                .id_salt("end")
-                                .format("%A, %B %e, %Y"),
-                        );
+                        calendar(ui, &mut self.to, "to");
                         ui.add_space(20.0);
-                        ui.label("Difference");
+                        ui.label(tr("Difference"));
                         describe_difference(self.from, self.to)
                     }
                     DateMode::Shift => {
                         ui.horizontal(|ui| {
-                            ui.radio_value(&mut self.subtract, false, "Add");
-                            ui.radio_value(&mut self.subtract, true, "Subtract");
+                            ui.radio_value(&mut self.subtract, false, tr("Add"));
+                            ui.radio_value(&mut self.subtract, true, tr("Subtract"));
                         });
                         ui.horizontal(|ui| {
                             for (i, name) in ["Years", "Months", "Days"].into_iter().enumerate() {
                                 ui.vertical(|ui| {
-                                    ui.label(name);
+                                    ui.label(tr(name));
                                     ui.add(
                                         egui::DragValue::new(&mut self.delta[i])
                                             .range(0..=if i == 0 { 9999 } else { 36600 }),
@@ -591,10 +585,10 @@ impl Dates {
                             }
                         });
                         ui.add_space(18.0);
-                        ui.label("Date");
+                        ui.label(tr("Date"));
                         shift_date(self.from, self.delta, self.subtract)
-                            .map(|date| date.format("%A, %B %e, %Y").to_string())
-                            .unwrap_or_else(|| "Date out of range".into())
+                            .map(date_text)
+                            .unwrap_or_else(|| tr("Date out of range").into())
                     }
                 };
                 ui.label(
@@ -605,6 +599,123 @@ impl Dates {
             },
         );
     }
+}
+
+fn duration(count: u32, unit: &str) -> String {
+    if !crate::russian() {
+        return format!("{count} {unit}{}", if count == 1 { "" } else { "s" });
+    }
+    let forms = match unit {
+        "year" => ["год", "года", "лет"],
+        "month" => ["месяц", "месяца", "месяцев"],
+        "week" => ["неделя", "недели", "недель"],
+        _ => ["день", "дня", "дней"],
+    };
+    let index = match (count % 100, count % 10) {
+        (11..=14, _) => 2,
+        (_, 1) => 0,
+        (_, 2..=4) => 1,
+        _ => 2,
+    };
+    format!("{count} {}", forms[index])
+}
+
+fn date_text(date: NaiveDate) -> String {
+    if crate::russian() {
+        date.format("%d.%m.%Y").to_string()
+    } else {
+        date.format("%A, %B %e, %Y").to_string()
+    }
+}
+
+fn calendar(ui: &mut Ui, date: &mut NaiveDate, id: &str) {
+    ui.push_id(id, |ui| {
+        let key = ui.id().with("calendar-month");
+        let mut month = ui
+            .data(|d| d.get_temp::<NaiveDate>(key))
+            .unwrap_or_else(|| date.with_day(1).unwrap());
+        ui.menu_button(date_text(*date), |ui| {
+            let ru = crate::russian();
+            ui.horizontal(|ui| {
+                if ui.small_button("<").clicked() {
+                    month = month.checked_sub_months(Months::new(1)).unwrap_or(month);
+                }
+                let names = [
+                    "Январь",
+                    "Февраль",
+                    "Март",
+                    "Апрель",
+                    "Май",
+                    "Июнь",
+                    "Июль",
+                    "Август",
+                    "Сентябрь",
+                    "Октябрь",
+                    "Ноябрь",
+                    "Декабрь",
+                ];
+                ui.label(if ru {
+                    names[month.month0() as usize].to_owned()
+                } else {
+                    month.format("%B").to_string()
+                });
+                let mut year = month.year();
+                if ui
+                    .add(egui::DragValue::new(&mut year).range(1..=9999))
+                    .changed()
+                {
+                    month = month.with_year(year).unwrap_or(month);
+                }
+                if ui.small_button(">").clicked() {
+                    month = month.checked_add_months(Months::new(1)).unwrap_or(month);
+                }
+            });
+            let weekdays = if ru {
+                ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+            } else {
+                ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+            };
+            let offset = if ru {
+                month.weekday().num_days_from_monday()
+            } else {
+                month.weekday().num_days_from_sunday()
+            };
+            egui::Grid::new("days")
+                .min_col_width(23.0)
+                .spacing(Vec2::new(2.0, 2.0))
+                .show(ui, |ui| {
+                    for name in weekdays {
+                        ui.label(name);
+                    }
+                    ui.end_row();
+                    for i in 0..42u32 {
+                        if let Some(day) = i
+                            .checked_sub(offset)
+                            .and_then(|index| month.with_day(index + 1))
+                        {
+                            if ui
+                                .selectable_label(day == *date, day.day().to_string())
+                                .clicked()
+                            {
+                                *date = day;
+                                ui.close_menu();
+                            }
+                        } else {
+                            ui.label("");
+                        }
+                        if i % 7 == 6 {
+                            ui.end_row();
+                        }
+                    }
+                });
+            if ui.button(tr("Today")).clicked() {
+                *date = chrono::Local::now().date_naive();
+                month = date.with_day(1).unwrap();
+                ui.close_menu();
+            }
+            ui.data_mut(|d| d.insert_temp(key, month));
+        });
+    });
 }
 
 fn shift_date(start: NaiveDate, delta: [u32; 3], subtract: bool) -> Option<NaiveDate> {
@@ -619,7 +730,7 @@ fn shift_date(start: NaiveDate, delta: [u32; 3], subtract: bool) -> Option<Naive
 
 fn describe_difference(from: NaiveDate, to: NaiveDate) -> String {
     if from == to {
-        return "Same dates".into();
+        return tr("Same dates").into();
     }
     let (start, end) = (from.min(to), from.max(to));
     let mut months = ((end.year() - start.year()) * 12 + end.month() as i32 - start.month() as i32)
@@ -642,19 +753,16 @@ fn describe_difference(from: NaiveDate, to: NaiveDate) -> String {
     ]
     .into_iter()
     .filter(|&(count, _)| count > 0)
-    .map(|(count, unit)| format!("{count} {unit}{}", if count == 1 { "" } else { "s" }))
+    .map(|(count, unit)| duration(count, unit))
     .collect::<Vec<_>>()
     .join(", ");
     let days = (end - start).num_days();
-    format!(
-        "{display}\n{days} {}",
-        if days == 1 { "day" } else { "days" }
-    )
+    format!("{display}\n{}", duration(days as u32, "day"))
 }
 
 pub(super) fn format_value(value: f64) -> String {
     if value.is_finite() {
-        english(&super::calculator::format_number(value))
+        super::calculator::format_number(value).replace(',', ".")
     } else {
         "Overflow".into()
     }

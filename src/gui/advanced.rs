@@ -61,6 +61,18 @@ fn functions(angle: Angle) -> Context<'static> {
     context.func("asinh", f64::asinh);
     context.func("acosh", f64::acosh);
     context.func("atanh", f64::atanh);
+    context.func("sec", move |x| (x * ratio).cos().recip());
+    context.func("csc", move |x| (x * ratio).sin().recip());
+    context.func("cot", move |x| (x * ratio).tan().recip());
+    context.func("asec", move |x| x.recip().acos() / ratio);
+    context.func("acsc", move |x| x.recip().asin() / ratio);
+    context.func("acot", move |x| 1.0_f64.atan2(x) / ratio);
+    context.func("sech", |x| x.cosh().recip());
+    context.func("csch", |x| x.sinh().recip());
+    context.func("coth", |x| x.tanh().recip());
+    context.func("asech", |x| x.recip().acosh());
+    context.func("acsch", |x| x.recip().asinh());
+    context.func("acoth", |x| x.recip().atanh());
     context.func("log", f64::log10);
     context.func("log2", f64::log2);
     context.func("floor", f64::floor);

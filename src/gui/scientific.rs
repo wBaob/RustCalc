@@ -1,4 +1,5 @@
 use super::{evaluate, Angle};
+use crate::locale::tr;
 use crate::modes::{format_value, grid_cell};
 use crate::{caption, control, font, glyph, label, rect, semibold, Palette, Tone};
 use eframe::egui::{self, Align2, Key, Pos2, Rect, Ui, Vec2};
@@ -24,7 +25,7 @@ impl Scientific {
         let response = ui.put(
             rect(left, top, width, 28.0),
             egui::TextEdit::singleline(&mut self.expression)
-                .hint_text("Enter an expression")
+                .hint_text(tr("Enter an expression"))
                 .font(font(14.0))
                 .desired_width(f32::INFINITY)
                 .char_limit(512),
@@ -38,10 +39,10 @@ impl Scientific {
 
         let display = match self.result {
             Some(Ok(v)) if self.fixed => format!("{v:.12e}"),
-            Some(Ok(v)) => format_value(v),
-            Some(Err(e)) => e.into(),
+            Some(Ok(v)) => crate::decimal(&format_value(v)),
+            Some(Err(e)) => tr(e).into(),
             None if self.expression.is_empty() => "0".into(),
-            None => self.expression.clone(),
+            None => crate::decimal(&self.expression),
         };
         let size = (width / (display.chars().count().max(1) as f32 * 0.58)).clamp(16.0, 36.0);
         label(
@@ -82,7 +83,11 @@ impl Scientific {
                     memory_width,
                     27.0,
                 ),
-                caption(text, text, 12.0),
+                if i == 5 {
+                    glyph("\u{e61d}", "Memory", 12.0)
+                } else {
+                    caption(text, text, 12.0)
+                },
                 if enabled { Tone::Clear } else { Tone::Disabled },
                 palette,
             ) {
@@ -93,18 +98,24 @@ impl Scientific {
             egui::UiBuilder::new().max_rect(rect(left, top + 134.0, width, 29.0)),
             |ui| {
                 ui.horizontal(|ui| {
-                    ui.menu_button("Trigonometry", |ui| {
-                        for op in [
-                            "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
-                            "asinh", "acosh", "atanh",
-                        ] {
-                            if ui.button(op).clicked() {
-                                self.unary(op);
-                                ui.close_menu();
-                            }
-                        }
+                    ui.menu_button(tr("Trigonometry"), |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(200.0)
+                            .show(ui, |ui| {
+                                for op in [
+                                    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh",
+                                    "tanh", "asinh", "acosh", "atanh", "sec", "csc", "cot", "asec",
+                                    "acsc", "acot", "sech", "csch", "coth", "asech", "acsch",
+                                    "acoth",
+                                ] {
+                                    if ui.button(op).clicked() {
+                                        self.unary(op);
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
                     });
-                    ui.menu_button("Function", |ui| {
+                    ui.menu_button(tr("Function"), |ui| {
                         for (name, op) in [
                             ("Absolute value", "abs"),
                             ("Floor", "floor"),
@@ -112,7 +123,7 @@ impl Scientific {
                             ("Integer part", "trunc"),
                             ("Fractional part", "frac"),
                         ] {
-                            if ui.button(name).clicked() {
+                            if ui.button(tr(name)).clicked() {
                                 self.unary(op);
                                 ui.close_menu();
                             }
@@ -125,13 +136,13 @@ impl Scientific {
             [
                 "2nd", "π", "e", "C", "⌫", "x³", "∛x", "|x|", "exp", "mod", "ʸ√x", "(", ")", "n!",
                 "÷", "2ˣ", "7", "8", "9", "×", "logᵧ", "4", "5", "6", "−", "eˣ", "1", "2", "3",
-                "+", "±", "0", ".", "EE", "=",
+                "+", "ln", "±", "0", ".", "=",
             ]
         } else {
             [
                 "2nd", "π", "e", "C", "⌫", "x²", "1/x", "|x|", "exp", "mod", "√x", "(", ")", "n!",
                 "÷", "xʸ", "7", "8", "9", "×", "10ˣ", "4", "5", "6", "−", "log", "1", "2", "3",
-                "+", "±", "0", ".", "ln", "=",
+                "+", "ln", "±", "0", ".", "=",
             ]
         };
         let keypad = Rect::from_min_max(
@@ -147,10 +158,29 @@ impl Scientific {
             } else {
                 Tone::Fill
             };
-            let face = if text == "⌫" {
-                glyph("\u{e94f}", "Backspace", 15.0)
-            } else {
-                caption(text, text, 14.0)
+            let face = match text {
+                "⌫" => glyph("\u{e94f}", "Backspace", 16.0),
+                "π" => glyph("\u{f7cf}", text, 16.0),
+                "x²" => glyph("\u{f7c8}", text, 16.0),
+                "√x" => glyph("\u{f899}", text, 16.0),
+                "xʸ" => glyph("\u{f7ca}", text, 16.0),
+                "10ˣ" => glyph("\u{f7cc}", text, 16.0),
+                "x³" => glyph("\u{f7cb}", text, 16.0),
+                "∛x" => glyph("\u{f881}", text, 16.0),
+                "ʸ√x" => glyph("\u{f7cd}", text, 16.0),
+                "2ˣ" => glyph("\u{f882}", text, 16.0),
+                "logᵧ" => glyph("\u{f883}", text, 16.0),
+                "eˣ" => glyph("\u{f7ce}", text, 16.0),
+                "1/x" => glyph("\u{f7c9}", text, 16.0),
+                "|x|" => glyph("\u{f884}", text, 16.0),
+                "n!" => glyph("\u{f887}", text, 16.0),
+                "÷" => glyph("\u{e94a}", text, 16.0),
+                "×" => glyph("\u{e947}", text, 16.0),
+                "−" => glyph("\u{e949}", text, 16.0),
+                "+" => glyph("\u{e948}", text, 16.0),
+                "=" => glyph("\u{e94e}", text, 16.0),
+                "±" => glyph("\u{f898}", text, 16.0),
+                _ => caption(text, text, 14.0),
             };
             if control(ui, grid_cell(keypad, i, 5, 7, 2.0), face, tone, palette) {
                 self.command(text);
@@ -172,11 +202,11 @@ impl Scientific {
                                 .collect()
                         };
                         if values.is_empty() {
-                            ui.label(if memory {
+                            ui.label(tr(if memory {
                                 "There's nothing saved in memory."
                             } else {
                                 "There's no history yet."
-                            });
+                            }));
                         }
                         for (key, value) in values {
                             if ui.button(key).clicked() {
@@ -186,14 +216,14 @@ impl Scientific {
                         }
                     });
                 ui.horizontal(|ui| {
-                    if ui.button("Clear").clicked() {
+                    if ui.button(tr("Clear")).clicked() {
                         if memory {
                             self.memory.clear();
                         } else {
                             self.history.clear();
                         }
                     }
-                    if ui.button("Close").clicked() {
+                    if ui.button(tr("Close")).clicked() {
                         self.panel = None;
                     }
                 });
@@ -263,7 +293,12 @@ impl Scientific {
                     self.expression.clear();
                 }
                 if self.expression.len() < 512 {
-                    self.expression.push_str(text);
+                    self.expression
+                        .push_str(if text == "." && crate::russian() {
+                            ","
+                        } else {
+                            text
+                        });
                 }
             }
         }
@@ -272,7 +307,7 @@ impl Scientific {
     fn current_value(&self) -> Option<f64> {
         self.result
             .and_then(Result::ok)
-            .or_else(|| evaluate(&self.expression, self.angle).ok())
+            .or_else(|| evaluate(&crate::locale::math_input(&self.expression), self.angle).ok())
     }
 
     fn load(&mut self, value: f64) {
@@ -311,7 +346,7 @@ impl Scientific {
         let opens = expression.chars().filter(|&ch| ch == '(').count();
         let closes = expression.chars().filter(|&ch| ch == ')').count();
         expression.extend(std::iter::repeat_n(')', opens.saturating_sub(closes)));
-        let result = evaluate(&expression, self.angle);
+        let result = evaluate(&crate::locale::math_input(&expression), self.angle);
         if let Ok(value) = result {
             if self
                 .history
@@ -326,7 +361,7 @@ impl Scientific {
 
     fn prefix_binary(&mut self, function: &str) {
         if let Some(value) = self.current_value() {
-            self.expression = format!("{function}({value},");
+            self.expression = format!("{function}({value};");
             self.result = None;
         }
     }
@@ -335,9 +370,30 @@ impl Scientific {
         self.wrap(&format!("{function}("), ")");
     }
     fn wrap(&mut self, prefix: &str, suffix: &str) {
-        let input = self.current_value().unwrap_or(0.0);
-        self.expression = format!("{prefix}{input}{suffix}");
-        self.calculate();
+        if self.result.is_none() {
+            let mut depth = 0;
+            for (index, ch) in self.expression.char_indices().rev() {
+                match ch {
+                    ')' => depth += 1,
+                    '(' if depth > 0 => depth -= 1,
+                    '+' | '-' | '*' | '/' | '^' | '%' | '(' if depth == 0 && index > 0 => {
+                        let split = index + ch.len_utf8();
+                        let (start, last) = self.expression.split_at(split);
+                        if !last.is_empty() {
+                            self.expression = format!("{start}{prefix}{last}{suffix}");
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(input) = self.current_value() {
+            self.expression = format!("{prefix}{input}{suffix}");
+            self.calculate();
+        } else if self.expression.is_empty() {
+            self.expression = prefix.to_owned();
+        }
     }
 
     fn toggle_panel(&mut self, memory: bool) {

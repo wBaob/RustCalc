@@ -1,63 +1,83 @@
-# Калькулятор на Rust
+# Calculator for Windows · Rust
 
-## Оконная версия для Windows
+[English](#english) · [Русский](#русский)
 
-Откройте готовый `calculator-win11-rust.exe`. Для запуска из исходников используйте Cargo.
+## English
 
-```sh
-cargo run --features gui --bin calculator-gui
-```
+Open **calculator-win11-rust-2.1.exe** on Windows x64. No Rust installation is needed to run the executable.
 
-Если Rust настроен на Windows GNU, добавьте `as.exe` и `dlltool.exe` из MinGW-w64 в `PATH` перед сборкой.
+### Language
 
-В стандартном режиме операции выполняются последовательно. Например, `2 + 3 × 4 =` даёт `20`, а `200 + 10 % =` даёт `220`. Вид окна сверялся с Microsoft Calculator 11.2607.0.0.
+The first launch follows your Windows display language. Russian selects the Russian interface. English and other languages select English. Open **☰ → Settings → Language** to switch immediately between **English**, **Русский** and **Use system setting**. The choice is saved in `%LOCALAPPDATA%\RustExpressionCalculator\language.txt`. The system option checks Windows again on launch.
 
-- `CE` очищает текущий ввод, а `C` сбрасывает вычисление.
-- `MS` сохраняет число, `MR` вставляет его, `MC` очищает память. `M+` и `M−` прибавляют число к памяти или вычитают его из неё.
-- Значок истории открывает результаты текущего сеанса. Выберите запись, чтобы вернуть её результат на экран. В широком окне история и память доступны справа.
-- Цифры и операции можно набирать на клавиатуре. `Enter` вычисляет результат, `Esc` сбрасывает вычисление, `Delete` очищает ввод, `F9` меняет знак. `Ctrl+C` копирует число, `Ctrl+V` вставляет число.
-- В меню есть инженерный режим, графики, режим программиста, расчёт дат и 13 конвертеров. Можно строить функции, уравнения и неравенства с `x` и `y`, масштабировать график и смотреть координаты точек явных функций.
-- Для валют используются справочные курсы [Frankfurter](https://frankfurter.dev/). Дата курса отображается рядом с результатами. Для загрузки курсов нужен интернет.
+### Calculator modes
 
-В этой версии арифметика использует `f64`. Графики строятся численно, а графический анализ и настройки отличаются от Windows Calculator. Полная локализация, совпадение каждого экрана по пикселям и использование источника курсов Microsoft остаются за пределами реализации.
+| Shortcut | Mode | Example |
+| --- | --- | --- |
+| Alt+1 | Standard | `200 + 10 % =` gives `220`. Operations run left to right. |
+| Alt+2 | Scientific | Enter `sin(90)` in DEG mode and press Enter. |
+| Alt+3 | Graphing | Enter `y=x^2` or `x^2+y^2=4`. Scroll to zoom and drag to pan. |
+| Alt+4 | Programmer | Select HEX, DEC, OCT or BIN. Change word size or toggle bits. |
+| Alt+5 | Date calculation | Compare two dates or add and subtract years, months and days. |
 
-Значки, иконка приложения и часть таблиц конвертации взяты из [Microsoft Calculator](https://github.com/microsoft/calculator/tree/e6b8a4e). Условия использования находятся в [LICENSE-MICROSOFT-CALCULATOR](LICENSE-MICROSOFT-CALCULATOR) и [NOTICE-MICROSOFT-CALCULATOR.txt](NOTICE-MICROSOFT-CALCULATOR.txt).
+The menu also includes 13 converters. Currency uses [Frankfurter](https://frankfurter.dev/) and needs internet access to load reference rates. The conversion amount stays on your PC.
 
-## Консольная версия
+In Standard, Enter evaluates, Esc resets, Delete clears the current entry, Backspace removes a digit and F9 changes the sign. Ctrl+C and Ctrl+V copy and paste numbers. MS stores a value, MR recalls it and MC clears memory. The history icon opens recent calculations. The pin button keeps the calculator above other windows.
 
-Калькулятор вычисляет выражения со скобками и учитывает приоритет операций. Внешние зависимости не нужны.
+### Build and test
 
-Для запуска из каталога проекта нужен стабильный Rust с Cargo.
-
-```sh
-cargo run --quiet
-```
-
-Введите выражение и нажмите Enter. Для выхода введите `выход` или `exit`.
-
-Чтобы вычислить одно выражение и завершить программу, передайте его в кавычках.
+Use current stable Rust and Cargo. On Windows GNU, include MinGW-w64 `as.exe` and `dlltool.exe` in PATH.
 
 ```sh
-cargo run --quiet -- "(2 + 3) * 4"
+cargo run --locked --features gui --bin calculator-gui
+cargo test --locked --features gui
+cargo build --locked --release --features gui --bin calculator-gui
 ```
 
-Готовый Windows-файл `calculator.exe` можно открыть двойным щелчком или запустить из PowerShell командой `.\calculator.exe "(2 + 3) * 4"`.
+Cargo writes the desktop executable to `target/release/calculator-gui.exe`. The separate CLI evaluates expressions with precedence and parentheses. Run `cargo run --quiet -- "(2 + 3) * 4"`. In the CLI, `%` means remainder.
 
-| Выражение | Результат |
-| --- | ---: |
-| `2 + 3 * 4` | 14 |
-| `(2 + 3) * 4` | 20 |
-| `2^3^2` | 512 |
-| `-2^2` | -4 |
-| `20 % 6` | 2 |
-| `1,5 + 0.25` | 1.75 |
-| `1e3 / 4` | 250 |
+### Scope and credits
 
-`%` вычисляет остаток от деления. Дробную часть можно отделять точкой или запятой. Вычисления используют `f64`, поэтому некоторые десятичные результаты отображаются с погрешностью округления. При синтаксической ошибке или делении на ноль калькулятор покажет сообщение и продолжит работу в интерактивном режиме.
+This independent Rust implementation uses Windows Calculator 11.2607.0.0 as its reference. It uses floating-point arithmetic, numeric graph plotting and a separate exchange-rate provider. Precision, graph analysis, advanced layouts and some shortcuts differ from the Windows app.
+
+Icons, unit labels, conversion factors and navigation glyphs are adapted from [Microsoft Calculator](https://github.com/microsoft/calculator/tree/e6b8a4e). See the [MIT license](LICENSE-MICROSOFT-CALCULATOR) and [notices](NOTICE-MICROSOFT-CALCULATOR.txt).
+
+## Русский
+
+Откройте **calculator-win11-rust-2.1.exe** в Windows x64. Для запуска готовой программы установка Rust не требуется.
+
+### Язык
+
+При первом запуске приложение использует язык интерфейса Windows. Для русской системы выбирается русский, для английской и остальных — английский. Откройте **☰ → Параметры → Язык** и выберите **Русский**, **English** или **Как в Windows**. Интерфейс переключится сразу. Выбор сохраняется в `%LOCALAPPDATA%\RustExpressionCalculator\language.txt`. В системном режиме язык Windows проверяется при запуске.
+
+### Режимы калькулятора
+
+| Клавиши | Режим | Пример |
+| --- | --- | --- |
+| Alt+1 | Обычный | `200 + 10 % =` даёт `220`. Действия выполняются слева направо. |
+| Alt+2 | Инженерный | В режиме DEG введите `sin(90)` и нажмите Enter. |
+| Alt+3 | Построение графиков | Введите `y=x^2` или `x^2+y^2=4`. Колесо мыши меняет масштаб, перетаскивание сдвигает график. |
+| Alt+4 | Программист | Выберите HEX, DEC, OCT или BIN. Можно менять разрядность и переключать биты. |
+| Alt+5 | Вычисление даты | Сравните две даты или прибавьте и вычтите годы, месяцы и дни. |
+
+В меню есть 13 конвертеров. Для загрузки справочных курсов валют с [Frankfurter](https://frankfurter.dev/) нужен интернет. Сумма конвертации остаётся на компьютере.
+
+В обычном режиме Enter вычисляет результат, Esc сбрасывает вычисление, Delete очищает ввод, Backspace удаляет цифру, F9 меняет знак. Ctrl+C и Ctrl+V копируют и вставляют числа. MS сохраняет значение, MR вызывает его, MC очищает память. Значок журнала открывает недавние вычисления. Кнопка закрепления оставляет калькулятор поверх других окон.
+
+### Сборка и проверка
+
+Установите стабильную версию Rust с Cargo. Для Windows GNU добавьте в PATH каталог с `as.exe` и `dlltool.exe` из MinGW-w64.
 
 ```sh
-cargo test
-cargo test --features gui
-cargo build --release
-cargo build --release --features gui --bin calculator-gui
+cargo run --locked --features gui --bin calculator-gui
+cargo test --locked --features gui
+cargo build --locked --release --features gui --bin calculator-gui
 ```
+
+Cargo создаст файл `target/release/calculator-gui.exe`. Отдельная консольная версия учитывает приоритет операций и скобки. Запустите `cargo run --quiet -- "(2 + 3) * 4"`. В консоли `%` означает остаток от деления.
+
+### Особенности реализации и источники
+
+Образцом для этой реализации на Rust послужил Windows Calculator 11.2607.0.0. Программа использует числа с плавающей точкой, численное построение графиков и отдельный источник валютных курсов. Точность, анализ графиков, компоновка дополнительных режимов и некоторые клавиатурные сокращения отличаются от приложения Windows.
+
+Значки, названия единиц, коэффициенты пересчёта и символы меню адаптированы из [Microsoft Calculator](https://github.com/microsoft/calculator/tree/e6b8a4e). См. [лицензию MIT](LICENSE-MICROSOFT-CALCULATOR) и [уведомления](NOTICE-MICROSOFT-CALCULATOR.txt).

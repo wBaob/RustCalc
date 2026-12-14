@@ -1,6 +1,8 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
 mod calculator;
+mod locale;
+use locale::{decimal, russian, tr, Language};
 mod modes;
 
 use calculator::{Action, Calculator, Operator};
@@ -110,6 +112,8 @@ enum Panel {
 
 #[derive(Default)]
 struct App {
+    language: Language,
+    save_failed: bool,
     standard: Calculator,
     modes: Modes,
     page: Page,
@@ -150,6 +154,21 @@ impl App {
     }
 
     fn keyboard(&mut self, ctx: &Context) {
+        if !self.pinned {
+            for (key, page) in [
+                (Key::Num1, Page::Standard),
+                (Key::Num2, Page::Scientific),
+                (Key::Num3, Page::Graphing),
+                (Key::Num4, Page::Programmer),
+                (Key::Num5, Page::Date),
+            ] {
+                if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
+                    self.change_page(page);
+                    return;
+                }
+            }
+        }
+
         if (self.menu || self.panel.is_some() || self.page == Page::Standard)
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
@@ -205,7 +224,7 @@ impl App {
                 }
                 Event::Copy => {
                     if let Some(value) = self.standard.number_for_clipboard() {
-                        ctx.copy_text(value.replace(',', "."));
+                        ctx.copy_text(localized(&value));
                     }
                     None
                 }
@@ -267,7 +286,12 @@ impl App {
         if !self.pinned {
             label(
                 ui,
-                rect(left + 47.0, top + 5.0, 205.0, 40.0),
+                rect(
+                    left + 47.0,
+                    top + 5.0,
+                    (right - left - 54.0).max(200.0),
+                    40.0,
+                ),
                 self.page.title(),
                 semibold(20.0),
                 palette.ink,
@@ -279,7 +303,7 @@ impl App {
             let pin_x = if self.pinned {
                 right - 43.0
             } else {
-                left + 137.0
+                left + if russian() { 149.0 } else { 137.0 }
             };
             if control(
                 ui,
@@ -328,7 +352,7 @@ impl App {
         };
         let memory_height = if self.pinned { 0.0 } else { 32.0 };
         let lhs = bounds.left() + 4.0;
-        let equation = english(self.standard.equation());
+        let equation = localized(self.standard.equation());
         label(
             ui,
             rect(lhs, display_top - 15.0, bounds.width() - 18.0, 22.0),
@@ -337,7 +361,7 @@ impl App {
             palette.secondary,
             Align2::RIGHT_CENTER,
         );
-        let display = group_number(&english(&self.standard.display()));
+        let display = group_number(&self.standard.display().replace(',', "."));
         let display_width = bounds.width() - 19.0;
         let display_height = (keypad_top - memory_height - display_top - 1.0).max(25.0);
         let display_size = (display_width / (display.chars().count().max(1) as f32 * 0.56))
@@ -367,7 +391,7 @@ impl App {
                 if control(
                     ui,
                     rect(lhs + i as f32 * width, keypad_top - 33.0, width, 31.0),
-                    glyph(text, hint, 12.0),
+                    glyph(text, hint, 16.0),
                     if enabled { Tone::Clear } else { Tone::Disabled },
                     palette,
                 ) {
@@ -377,7 +401,7 @@ impl App {
             if control(
                 ui,
                 rect(lhs + 5.0 * width, keypad_top - 33.0, width, 31.0),
-                glyph("\u{e61d}", "Memory", 12.0),
+                glyph("\u{e61d}", "Memory", 16.0),
                 if has_memory {
                     Tone::Clear
                 } else {
@@ -452,18 +476,18 @@ impl App {
                         ui.set_width(list_rect.width() - 12.0);
                         match panel {
                             Panel::History if self.standard.history.is_empty() => {
-                                ui.label("There's no history yet.");
+                                ui.label(tr("There's no history yet."));
                             }
                             Panel::Memory if self.standard.memory.is_none() => {
-                                ui.label("There's nothing saved in memory.");
+                                ui.label(tr("There's nothing saved in memory."));
                             }
                             Panel::History => {
                                 for (index, item) in self.standard.history.iter().enumerate().rev()
                                 {
                                     let title = format!(
                                         "{}\n{}",
-                                        english(&item.expression),
-                                        english(&calculator::format_number(item.result))
+                                        localized(&item.expression),
+                                        localized(&calculator::format_number(item.result))
                                     );
                                     if ui
                                         .add_sized(
@@ -483,9 +507,9 @@ impl App {
                                         .add_sized(
                                             [ui.available_width(), 43.0],
                                             egui::Button::new(
-                                                RichText::new(english(&calculator::format_number(
-                                                    item,
-                                                )))
+                                                RichText::new(localized(
+                                                    &calculator::format_number(item),
+                                                ))
                                                 .size(23.0),
                                             )
                                             .frame(false),
@@ -536,6 +560,7 @@ impl App {
         let width = bounds.width().min(256.0);
         let max_height = bounds.height();
         egui::Area::new(Id::new("navigation"))
+            .fade_in(false)
             .fixed_pos(bounds.min)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -562,23 +587,23 @@ impl App {
                         .max_height(items_rect.height())
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new("  Calculator")
+                                RichText::new(tr("  Calculator"))
                                     .color(palette.secondary)
                                     .strong(),
                             );
                             ui.add_space(5.0);
                             for (page, code) in [
                                 (Page::Standard, "\u{e8ef}"),
-                                (Page::Scientific, "\u{e95c}"),
-                                (Page::Graphing, "\u{e9d9}"),
-                                (Page::Programmer, "\u{e943}"),
+                                (Page::Scientific, "\u{f196}"),
+                                (Page::Graphing, "\u{f770}"),
+                                (Page::Programmer, "\u{ecce}"),
                                 (Page::Date, "\u{e787}"),
                             ] {
                                 self.nav_entry(ui, page, code, palette);
                             }
                             ui.add_space(7.0);
                             ui.label(
-                                RichText::new("  Converter")
+                                RichText::new(tr("  Converter"))
                                     .color(palette.secondary)
                                     .strong(),
                             );
@@ -591,19 +616,12 @@ impl App {
                 if control(
                     ui,
                     settings,
-                    caption("Settings", "Settings", 14.0),
+                    nav_face("Settings", "\u{e713}"),
                     Tone::Clear,
                     palette,
                 ) {
                     self.change_page(Page::Settings);
                 }
-                ui.painter().text(
-                    settings.left_center() + Vec2::new(15.0, 0.0),
-                    Align2::CENTER_CENTER,
-                    "\u{e713}",
-                    icon_font(16.0),
-                    palette.ink,
-                );
             });
         if ctx.input(|i| {
             i.pointer.any_pressed()
@@ -638,20 +656,50 @@ impl App {
     }
 
     fn settings(&mut self, ui: &mut Ui) {
-        ui.heading("Appearance");
+        ui.heading(tr("Language"));
+        let old = self.language;
+        ui.horizontal_wrapped(|ui| {
+            ui.radio_value(
+                &mut self.language,
+                Language::System,
+                tr("Use system setting"),
+            );
+            ui.radio_value(&mut self.language, Language::English, "English");
+            ui.radio_value(&mut self.language, Language::Russian, "Русский");
+        });
+        if old != self.language {
+            self.language.activate();
+            self.save_failed = self.language.save().is_err();
+            ui.ctx()
+                .send_viewport_cmd(ViewportCommand::Title(tr("Calculator").into()));
+            ui.ctx().request_repaint();
+        }
+        if self.save_failed {
+            ui.label(if russian() {
+                "Не удалось сохранить язык"
+            } else {
+                "Couldn't save language"
+            });
+        }
+        ui.add_space(14.0);
+        ui.heading(tr("Appearance"));
         ui.add_space(7.0);
-        ui.label("App theme");
-        ui.radio_value(&mut self.theme, Theme::Light, "Light");
-        ui.radio_value(&mut self.theme, Theme::Dark, "Dark");
-        ui.radio_value(&mut self.theme, Theme::System, "Use system setting");
+        ui.label(tr("App theme"));
+        ui.radio_value(&mut self.theme, Theme::Light, tr("Light"));
+        ui.radio_value(&mut self.theme, Theme::Dark, tr("Dark"));
+        ui.radio_value(&mut self.theme, Theme::System, tr("Use system setting"));
         ui.add_space(18.0);
-        ui.heading("About");
-        ui.label(concat!("Calculator ", env!("CARGO_PKG_VERSION")));
+        ui.heading(tr("About"));
+        ui.label(format!(
+            "{} {}",
+            tr("Calculator"),
+            env!("CARGO_PKG_VERSION")
+        ));
         ui.hyperlink_to(
-            "Open-source reference",
+            tr("Open-source reference"),
             "https://github.com/microsoft/calculator",
         );
-        ui.collapsing("Microsoft Calculator license", |ui| {
+        ui.collapsing(tr("Microsoft Calculator license"), |ui| {
             egui::ScrollArea::vertical()
                 .max_height(220.0)
                 .show(ui, |ui| {
@@ -664,6 +712,7 @@ impl App {
 
 impl App {
     fn render(&mut self, ctx: &Context) {
+        self.language.activate();
         let dark = self.theme_is_dark(ctx);
         if self.applied_theme != Some(dark) {
             self.applied_theme = Some(dark);
@@ -722,7 +771,7 @@ impl App {
                     ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
                         if self.page == Page::Settings {
                             ui.add_space(12.0);
-                            self.settings(ui);
+                            egui::ScrollArea::vertical().show(ui, |ui| self.settings(ui));
                         } else {
                             self.modes.show(self.page, ui, palette);
                         }
@@ -774,29 +823,29 @@ fn keypad() -> [(Face<'static>, Action, Tone); 24] {
             Binary(Operator::Divide),
             Fill,
         ),
-        (caption("7", "7", 16.0), Digit('7'), Number),
-        (caption("8", "8", 16.0), Digit('8'), Number),
-        (caption("9", "9", 16.0), Digit('9'), Number),
+        (caption("7", "7", 18.0), Digit('7'), Number),
+        (caption("8", "8", 18.0), Digit('8'), Number),
+        (caption("9", "9", 18.0), Digit('9'), Number),
         (
             glyph("\u{e947}", "Multiply", 16.0),
             Binary(Operator::Multiply),
             Fill,
         ),
-        (caption("4", "4", 16.0), Digit('4'), Number),
-        (caption("5", "5", 16.0), Digit('5'), Number),
-        (caption("6", "6", 16.0), Digit('6'), Number),
+        (caption("4", "4", 18.0), Digit('4'), Number),
+        (caption("5", "5", 18.0), Digit('5'), Number),
+        (caption("6", "6", 18.0), Digit('6'), Number),
         (
             glyph("\u{e949}", "Subtract", 16.0),
             Binary(Operator::Subtract),
             Fill,
         ),
-        (caption("1", "1", 16.0), Digit('1'), Number),
-        (caption("2", "2", 16.0), Digit('2'), Number),
-        (caption("3", "3", 16.0), Digit('3'), Number),
+        (caption("1", "1", 18.0), Digit('1'), Number),
+        (caption("2", "2", 18.0), Digit('2'), Number),
+        (caption("3", "3", 18.0), Digit('3'), Number),
         (glyph("\u{e948}", "Add", 16.0), Binary(Operator::Add), Fill),
         (glyph("\u{f898}", "Change sign", 16.0), Negate, Number),
-        (caption("0", "0", 16.0), Digit('0'), Number),
-        (caption(".", "Decimal separator", 16.0), Decimal, Number),
+        (caption("0", "0", 18.0), Digit('0'), Number),
+        (caption(".", "Decimal separator", 18.0), Decimal, Number),
         (glyph("\u{e94e}", "Equals", 16.0), Equals, Accent),
     ]
 }
@@ -843,10 +892,13 @@ fn nav_face<'a>(text: &'a str, symbol: &'a str) -> Face<'a> {
 }
 
 fn control(ui: &mut Ui, bounds: Rect, face: Face<'_>, tone: Tone, palette: Palette) -> bool {
+    let face = Face {
+        text: tr(face.text),
+        name: tr(face.name),
+        ..face
+    };
     let enabled = !matches!(tone, Tone::Disabled);
-    let id = ui
-        .id()
-        .with((face.name, bounds.min.x.to_bits(), bounds.min.y.to_bits()));
+    let id = ui.make_persistent_id((face.name, bounds.min.x.to_bits(), bounds.min.y.to_bits()));
     let response = ui.interact(
         bounds,
         id,
@@ -901,7 +953,12 @@ fn control(ui: &mut Ui, bounds: Rect, face: Face<'_>, tone: Tone, palette: Palet
                 if face.icon {
                     icon_font(face.size)
                 } else {
-                    font(face.size)
+                    font(if face.text.chars().count() > 5 {
+                        face.size
+                            .min(bounds.width() / (face.text.chars().count() as f32 * 0.6))
+                    } else {
+                        face.size
+                    })
                 },
                 color,
             );
@@ -923,6 +980,7 @@ fn control(ui: &mut Ui, bounds: Rect, face: Face<'_>, tone: Tone, palette: Palet
 }
 
 fn label(ui: &mut Ui, bounds: Rect, text: &str, font: FontId, color: Color32, align: Align2) {
+    let text = tr(text);
     let response = ui.interact(
         bounds,
         ui.id()
@@ -939,8 +997,8 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect::from_min_size(Pos2::new(x, y), Vec2::new(width.max(0.0), height.max(0.0)))
 }
 
-fn english(value: &str) -> String {
-    value.replace(',', ".")
+fn localized(value: &str) -> String {
+    decimal(&value.replace(',', "."))
 }
 
 fn group_number(value: &str) -> String {
@@ -950,16 +1008,16 @@ fn group_number(value: &str) -> String {
     let integer_end = unsigned.find('.').unwrap_or(unsigned.len());
     let (integer, decimal) = unsigned.split_at(integer_end);
     if integer.len() <= 3 || !integer.bytes().all(|byte| byte.is_ascii_digit()) {
-        return value.into();
+        return locale::decimal(tr(value));
     }
     let mut display = sign.to_owned();
     for (index, digit) in integer.chars().enumerate() {
         if index != 0 && (integer.len() - index) % 3 == 0 {
-            display.push(',');
+            display.push(if russian() { '\u{a0}' } else { ',' });
         }
         display.push(digit);
     }
-    display.push_str(decimal);
+    display.push_str(&locale::decimal(decimal));
     display
 }
 
@@ -1022,9 +1080,11 @@ fn configure_fonts(ctx: &Context) {
 }
 
 fn main() -> eframe::Result {
+    let language = Language::load();
+    language.activate();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Calculator")
+            .with_title(tr("Calculator"))
             .with_inner_size(INIT_SIZE)
             .with_min_inner_size(INIT_SIZE)
             .with_icon(egui::IconData {
@@ -1037,9 +1097,12 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Calculator",
         options,
-        Box::new(|creation| {
+        Box::new(move |creation| {
             configure_fonts(&creation.egui_ctx);
-            Ok(Box::new(App::default()))
+            Ok(Box::new(App {
+                language,
+                ..Default::default()
+            }))
         }),
     )
 }

@@ -1,4 +1,5 @@
 use super::{functions, normalize, Angle};
+use crate::locale::tr;
 use crate::modes::format_value;
 use crate::{font, rect, Palette};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
@@ -35,15 +36,15 @@ impl Graph {
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(header), |ui| {
             ui.horizontal(|ui| {
-                if ui.small_button("Reset view").clicked() {
+                if ui.small_button(tr("Reset view")).clicked() {
                     self.center = [0.0, 0.0];
                     self.half_width = 10.0;
                 }
                 if ui.small_button(self.angle.title()).clicked() {
                     self.angle = self.angle.next();
                 }
-                ui.checkbox(&mut self.trace, "Trace");
-                ui.checkbox(&mut self.grid, "Grid");
+                ui.checkbox(&mut self.trace, tr("Trace"));
+                ui.checkbox(&mut self.grid, tr("Grid"));
             });
         });
         let plot = rect(
@@ -67,13 +68,13 @@ impl Graph {
                             ui.label(RichText::new("●").color(color(i)));
                             ui.add(
                                 egui::TextEdit::singleline(equation)
-                                    .hint_text("Enter an expression")
+                                    .hint_text(tr("Enter an expression"))
                                     .desired_width(entry.width() - 62.0)
                                     .char_limit(512),
                             );
                             if ui
                                 .small_button("×")
-                                .on_hover_text("Remove expression")
+                                .on_hover_text(tr("Remove expression"))
                                 .clicked()
                             {
                                 remove = Some(i);
@@ -81,13 +82,13 @@ impl Graph {
                         });
                         if !equation.trim().is_empty() && !valid(equation, self.angle) {
                             ui.label(
-                                RichText::new("Invalid expression")
+                                RichText::new(tr("Invalid expression"))
                                     .color(palette.secondary)
                                     .size(12.0),
                             );
                         }
                     }
-                    if self.equations.len() < 8 && ui.button("+ Add expression").clicked() {
+                    if self.equations.len() < 8 && ui.button(tr("+ Add expression")).clicked() {
                         self.equations.push(String::new());
                     }
                 });
@@ -313,7 +314,9 @@ enum Relation {
 }
 
 fn normalize_graph(input: &str) -> String {
-    let plain = normalize(input).replace('≤', "<=").replace('≥', ">=");
+    let plain = normalize(&crate::locale::math_input(input))
+        .replace('≤', "<=")
+        .replace('≥', ">=");
     let mut result = String::with_capacity(plain.len());
     let mut previous = ' ';
     for ch in plain.chars() {
