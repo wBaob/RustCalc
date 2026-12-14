@@ -21,7 +21,8 @@ impl Operator {
             Self::Add => left + right,
             Self::Subtract => left - right,
             Self::Multiply => left * right,
-            Self::Divide if right == 0.0 => return Err("Деление на ноль"),
+            Self::Divide if left == 0.0 && right == 0.0 => return Err("Result is undefined"),
+            Self::Divide if right == 0.0 => return Err("Cannot divide by zero"),
             Self::Divide => left / right,
         })
     }
@@ -80,7 +81,9 @@ pub struct Calculator {
     pending: Option<(f64, Operator)>,
     repeat: Option<(Operator, f64)>,
     equation: String,
+    unary_operand: Option<String>,
     pub memory: Option<f64>,
+    saved_memory: Vec<f64>,
     pub history: Vec<HistoryItem>,
 }
 
@@ -95,6 +98,20 @@ impl Calculator {
 
     pub fn equation(&self) -> &str {
         &self.equation
+    }
+
+    pub fn memory_items(&self) -> impl Iterator<Item = f64> + '_ {
+        self.memory
+            .into_iter()
+            .chain(self.saved_memory.iter().copied())
+    }
+
+    pub fn recall_memory(&mut self, index: usize) {
+        let value = self.memory_items().nth(index);
+        if let Some(value) = value {
+            self.begin_entry();
+            self.entry = Entry::Result(value);
+        }
     }
 
     pub fn number_for_clipboard(&self) -> Option<String> {
@@ -117,6 +134,7 @@ impl Calculator {
         self.entry = Entry::Result(item.result);
         self.pending = None;
         self.repeat = None;
+        self.unary_operand = None;
     }
 
     pub fn press(&mut self, action: Action) {
@@ -143,13 +161,11 @@ impl Calculator {
             Action::Percent | Action::Square | Action::Root | Action::Inverse => {
                 self.transform(action);
             }
-            Action::MemoryClear => self.memory = None,
-            Action::MemoryRecall => {
-                if let Some(value) = self.memory {
-                    self.begin_entry();
-                    self.entry = Entry::Result(value);
-                }
+            Action::MemoryClear => {
+                self.memory = None;
+                self.saved_memory.clear();
             }
+            Action::MemoryRecall => self.recall_memory(0),
             Action::MemoryAdd | Action::MemorySubtract | Action::MemoryStore => {
                 self.update_memory(action);
             }
@@ -158,9 +174,10 @@ impl Calculator {
 
     fn begin_entry(&mut self) {
         self.repeat = None;
-        if self.pending.is_none() {
-            self.equation.clear();
-        }
+        self.unary_operand = None;
+        self.equation = self.pending.map_or_else(String::new, |(left, operator)| {
+            format!("{} {}", format_number(left), operator.symbol())
+        });
     }
 
     fn edit(&mut self) -> &mut String {
@@ -212,6 +229,7 @@ impl Calculator {
         self.entry = Entry::Empty;
         self.pending = None;
         self.repeat = None;
+        self.unary_operand = None;
         self.equation.clear();
     }
 
@@ -219,6 +237,7 @@ impl Calculator {
         self.entry = Entry::Error(message);
         self.pending = None;
         self.repeat = None;
+        self.unary_operand = None;
     }
 
     fn select_operator(&mut self, next: Operator) {
@@ -234,6 +253,7 @@ impl Calculator {
             Ok(left) => {
                 self.pending = Some((left, next));
                 self.repeat = None;
+                self.unary_operand = None;
                 self.entry = Entry::Waiting(left);
                 self.equation = format!("{} {}", format_number(left), next.symbol());
             }
@@ -250,16 +270,21 @@ impl Calculator {
         } else if let Some((operator, right)) = self.repeat {
             (value, operator, right)
         } else {
+            self.equation = format!(
+                "{} =",
+                self.unary_operand
+                    .take()
+                    .unwrap_or_else(|| format_number(value))
+            );
             self.entry = Entry::Result(value);
             return;
         };
 
-        self.equation = format!(
-            "{} {} {} =",
-            format_number(left),
-            operator.symbol(),
-            format_number(right)
-        );
+        let rhs = self
+            .unary_operand
+            .take()
+            .unwrap_or_else(|| format_number(right));
+        self.equation = format!("{} {} {rhs} =", format_number(left), operator.symbol());
         match operator.apply(left, right) {
             Ok(result) => {
                 self.repeat = Some((operator, right));
@@ -280,32 +305,32 @@ impl Calculator {
         let Some(value) = self.entry.value() else {
             return;
         };
+        let operand = self
+            .unary_operand
+            .as_deref()
+            .map_or_else(|| format_number(value), str::to_owned);
         let (expression, result) = match action {
             Action::Percent => {
                 let right = value / 100.0;
                 let result = match self.pending {
                     Some((left, Operator::Add | Operator::Subtract)) => left * right,
-                    _ => right,
+                    Some((_, Operator::Multiply | Operator::Divide)) => right,
+                    None => 0.0,
                 };
-                (format!("{}%", format_number(value)), checked(result))
+                (format_number(result), checked(result))
             }
-            Action::Square => (
-                format!("sqr({})", format_number(value)),
-                checked(value * value),
-            ),
-            Action::Root => (
-                format!("√({})", format_number(value)),
-                checked(value.sqrt()),
-            ),
-            Action::Inverse => (
-                format!("1/({})", format_number(value)),
-                Operator::Divide.apply(1.0, value),
-            ),
+            Action::Square => (format!("sqr({operand})"), checked(value * value)),
+            Action::Root => (format!("√({operand})"), checked(value.sqrt())),
+            Action::Inverse => (format!("1/({operand})"), Operator::Divide.apply(1.0, value)),
             _ => unreachable!(),
         };
-        if self.pending.is_none() {
-            self.equation = expression;
-        }
+        self.equation = match self.pending {
+            Some((left, operator)) => {
+                format!("{} {} {expression}", format_number(left), operator.symbol())
+            }
+            None => expression.clone(),
+        };
+        self.unary_operand = Some(expression);
         self.repeat = None;
         match result {
             Ok(result) => self.entry = Entry::Result(result),
@@ -321,7 +346,12 @@ impl Calculator {
         let updated = match action {
             Action::MemoryAdd => previous + value,
             Action::MemorySubtract => previous - value,
-            Action::MemoryStore => value,
+            Action::MemoryStore => {
+                if let Some(previous) = self.memory {
+                    self.saved_memory.insert(0, previous);
+                }
+                value
+            }
             _ => unreachable!(),
         };
         match checked(updated) {
@@ -333,9 +363,9 @@ impl Calculator {
 
 fn checked(value: f64) -> Result<f64, &'static str> {
     if value.is_nan() {
-        Err("Недопустимое значение")
+        Err("Invalid input")
     } else if value.is_infinite() {
-        Err("Слишком большое число")
+        Err("Overflow")
     } else {
         Ok(value)
     }
@@ -345,8 +375,8 @@ pub fn format_number(value: f64) -> String {
     if value == 0.0 {
         return "0".into();
     }
-    // Display 15 significant digits to hide common floating-point artifacts.
-    let scientific = format!("{value:.14e}");
+    // Match the standard view's display precision while hiding representation noise.
+    let scientific = format!("{value:.15e}");
     let rounded = scientific.parse::<f64>().unwrap_or(value);
     let display = if !rounded.is_finite() || rounded == 0.0 {
         format!("{value:e}")
@@ -361,6 +391,20 @@ pub fn format_number(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Action::*, Calculator, Operator::*};
+
+    #[test]
+    fn displays_the_applied_percent_and_nested_root_in_the_equation() {
+        let mut calculator = Calculator::default();
+        for action in [Digit('1'), Digit('0'), Binary(Add), Percent] {
+            calculator.press(action);
+        }
+        assert_eq!(calculator.display(), "1");
+        assert_eq!(calculator.equation(), "10 + 1");
+        calculator.press(Percent);
+        calculator.press(Root);
+        assert_eq!(calculator.display(), "0,3162277660168379");
+        assert_eq!(calculator.equation(), "10 + √(0,1)");
+    }
 
     #[test]
     fn chains_left_to_right_and_repeats_equals() {
@@ -414,7 +458,7 @@ mod tests {
         for action in [Digit('4'), Binary(Divide), Digit('0'), Equals] {
             calculator.press(action);
         }
-        assert_eq!(calculator.display(), "Деление на ноль");
+        assert_eq!(calculator.display(), "Cannot divide by zero");
         for action in [
             Digit('7'),
             Binary(Add),
@@ -434,7 +478,7 @@ mod tests {
         for action in [Digit('8'), Digit('1'), Root, Square, Inverse] {
             calculator.press(action);
         }
-        assert_eq!(calculator.display(), "0,0123456790123457");
+        assert_eq!(calculator.display(), "0,01234567901234568");
         for action in [
             Clear,
             Negate,

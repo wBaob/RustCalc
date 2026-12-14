@@ -1,349 +1,1120 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
 mod calculator;
+mod modes;
 
-use calculator::{format_number, Action, Calculator, Operator};
+use calculator::{Action, Calculator, Operator};
 use eframe::egui::{
-    self, Align, Button, Color32, Event, Frame, Key, Label, Layout, Margin, Modifiers, RichText,
-    ScrollArea, Stroke, Ui, Vec2,
+    self, Align2, Color32, Context, Event, FontData, FontDefinitions, FontFamily, FontId, Id, Key,
+    Modifiers, Pos2, Rect, RichText, Sense, Ui, Vec2, ViewportCommand, WidgetInfo, WidgetType,
 };
+use modes::{Converter, Modes};
+use std::sync::Arc;
 
-const BACKGROUND: Color32 = Color32::from_rgb(17, 25, 35);
-const DISPLAY: Color32 = Color32::from_rgb(10, 19, 28);
-const NUMBER: Color32 = Color32::from_rgb(36, 48, 63);
-const FUNCTION: Color32 = Color32::from_rgb(26, 38, 52);
-const OPERATOR: Color32 = Color32::from_rgb(32, 55, 64);
-const ACCENT: Color32 = Color32::from_rgb(111, 225, 199);
-const TEXT: Color32 = Color32::from_rgb(243, 249, 249);
-const MUTED: Color32 = Color32::from_rgb(166, 187, 199);
-const BORDER: Color32 = Color32::from_rgb(60, 80, 95);
+const ICON_MENU: &str = "\u{e700}";
+const ICON_HISTORY: &str = "\u{e81c}";
+const ICON_COMPACT: &str = "\u{ee49}";
+const INIT_SIZE: Vec2 = Vec2::new(320.0, 500.0);
 
-use Action::*;
-use Operator::*;
-
-const KEYPAD: [[(&str, Action, &str); 4]; 6] = [
-    [
-        ("%", Percent, "Процент"),
-        ("CE", ClearEntry, "Очистить ввод"),
-        ("C", Clear, "Сбросить вычисление"),
-        ("DEL", Backspace, "Удалить последний символ"),
-    ],
-    [
-        ("1/x", Inverse, "Обратное число"),
-        ("x²", Square, "Квадрат"),
-        ("√x", Root, "Квадратный корень"),
-        ("÷", Binary(Divide), "Деление"),
-    ],
-    [
-        ("7", Digit('7'), ""),
-        ("8", Digit('8'), ""),
-        ("9", Digit('9'), ""),
-        ("×", Binary(Multiply), "Умножение"),
-    ],
-    [
-        ("4", Digit('4'), ""),
-        ("5", Digit('5'), ""),
-        ("6", Digit('6'), ""),
-        ("−", Binary(Subtract), "Вычитание"),
-    ],
-    [
-        ("1", Digit('1'), ""),
-        ("2", Digit('2'), ""),
-        ("3", Digit('3'), ""),
-        ("+", Binary(Add), "Сложение"),
-    ],
-    [
-        ("±", Negate, "Сменить знак"),
-        ("0", Digit('0'), ""),
-        (",", Decimal, "Десятичная запятая"),
-        ("=", Equals, "Равно"),
-    ],
-];
-
-const MEMORY_KEYS: [(&str, Action, &str); 5] = [
-    ("MC", MemoryClear, "Очистить память"),
-    ("MR", MemoryRecall, "Вставить число из памяти"),
-    ("M+", MemoryAdd, "Прибавить к памяти"),
-    ("M−", MemorySubtract, "Вычесть из памяти"),
-    ("MS", MemoryStore, "Сохранить число в памяти"),
-];
-
-#[derive(Default)]
-struct CalculatorApp {
-    calculator: Calculator,
-    show_history: bool,
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Page {
+    #[default]
+    Standard,
+    Scientific,
+    Graphing,
+    Programmer,
+    Date,
+    Convert(Converter),
+    Settings,
 }
 
-impl CalculatorApp {
-    fn keyboard(&mut self, context: &egui::Context) {
-        let events = context.input(|input| input.events.clone());
-        for event in events {
+impl Page {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Scientific => "Scientific",
+            Self::Graphing => "Graphing",
+            Self::Programmer => "Programmer",
+            Self::Date => "Date calculation",
+            Self::Convert(kind) => kind.title(),
+            Self::Settings => "Settings",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Theme {
+    Light,
+    Dark,
+    #[default]
+    System,
+}
+
+#[derive(Clone, Copy)]
+struct Palette {
+    bg: Color32,
+    layered: Color32,
+    button: Color32,
+    number: Color32,
+    motion: Color32,
+    accent: Color32,
+    accent_hover: Color32,
+    ink: Color32,
+    secondary: Color32,
+    muted: Color32,
+    border: Color32,
+    on_accent: Color32,
+}
+
+impl Palette {
+    fn new(dark: bool) -> Self {
+        if dark {
+            Self {
+                bg: Color32::from_gray(31),
+                layered: Color32::from_gray(43),
+                button: Color32::from_gray(50),
+                number: Color32::from_gray(59),
+                motion: Color32::from_gray(69),
+                accent: Color32::from_rgb(76, 194, 241),
+                accent_hover: Color32::from_rgb(60, 168, 212),
+                ink: Color32::WHITE,
+                secondary: Color32::from_gray(195),
+                muted: Color32::from_gray(114),
+                border: Color32::from_gray(48),
+                on_accent: Color32::from_gray(16),
+            }
+        } else {
+            Self {
+                bg: Color32::from_rgb(243, 243, 243),
+                layered: Color32::from_gray(249),
+                button: Color32::from_gray(249),
+                number: Color32::WHITE,
+                motion: Color32::from_gray(234),
+                accent: Color32::from_rgb(0, 103, 192),
+                accent_hover: Color32::from_rgb(0, 91, 169),
+                ink: Color32::from_gray(24),
+                secondary: Color32::from_gray(78),
+                muted: Color32::from_gray(152),
+                border: Color32::from_gray(230),
+                on_accent: Color32::WHITE,
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    History,
+    Memory,
+}
+
+#[derive(Default)]
+struct App {
+    standard: Calculator,
+    modes: Modes,
+    page: Page,
+    previous_page: Page,
+    menu: bool,
+    panel: Option<Panel>,
+    pinned: bool,
+    normal_size: Option<Vec2>,
+    theme: Theme,
+    applied_theme: Option<bool>,
+}
+
+impl App {
+    fn theme_is_dark(&self, ctx: &Context) -> bool {
+        match self.theme {
+            Theme::Dark => true,
+            Theme::Light => false,
+            Theme::System => ctx.input(|state| state.raw.system_theme) != Some(egui::Theme::Light),
+        }
+    }
+
+    fn toggle_pin(&mut self, ctx: &Context) {
+        self.pinned = !self.pinned;
+        if self.pinned {
+            self.normal_size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()));
+            self.panel = None;
+            self.menu = false;
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::new(250.0, 275.0)));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(263.0, 302.0)));
+        } else {
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(INIT_SIZE));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(
+                self.normal_size.unwrap_or(INIT_SIZE),
+            ));
+        }
+    }
+
+    fn keyboard(&mut self, ctx: &Context) {
+        if (self.menu || self.panel.is_some() || self.page == Page::Standard)
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            if self.menu {
+                self.menu = false;
+                return;
+            }
+            if self.panel.take().is_some() {
+                return;
+            }
+            if self.page == Page::Standard {
+                self.standard.press(Action::Clear);
+                return;
+            }
+        }
+        if self.page != Page::Standard || self.menu {
+            return;
+        }
+
+        for event in ctx.input(|input| input.events.clone()) {
             let action = match event {
-                Event::Text(text) => match text.as_str() {
-                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
-                        Digit(text.as_bytes()[0] as char)
-                    }
-                    "." | "," => Decimal,
-                    "+" => Binary(Add),
-                    "-" | "−" => Binary(Subtract),
-                    "*" | "×" => Binary(Multiply),
-                    "/" | "÷" => Binary(Divide),
-                    "=" => Equals,
-                    "%" => Percent,
-                    _ => continue,
-                },
+                Event::Text(text) => text_key(&text),
                 Event::Key {
                     key,
                     pressed: true,
-                    modifiers: Modifiers::NONE,
+                    modifiers,
                     ..
                 } => {
-                    let action = match key {
-                        Key::Enter
-                            if self.show_history
-                                && context.memory(|memory| memory.focused().is_some()) =>
-                        {
-                            continue
+                    if modifiers.alt && matches!(key, Key::ArrowUp | Key::ArrowDown) {
+                        self.toggle_pin(ctx);
+                        return;
+                    }
+                    let action = match (key, modifiers) {
+                        (Key::Enter, Modifiers::NONE) => Some(Action::Equals),
+                        (Key::Backspace, Modifiers::NONE) => Some(Action::Backspace),
+                        (Key::Delete, Modifiers::NONE) => Some(Action::ClearEntry),
+                        (Key::F9, Modifiers::NONE) => Some(Action::Negate),
+                        (Key::R, _) if modifiers.ctrl => Some(Action::MemoryRecall),
+                        (Key::L, _) if modifiers.ctrl => Some(Action::MemoryClear),
+                        (Key::M, _) if modifiers.ctrl => Some(Action::MemoryStore),
+                        (Key::P, _) if modifiers.ctrl => Some(Action::MemoryAdd),
+                        (Key::Q, _) if modifiers.ctrl => Some(Action::MemorySubtract),
+                        (Key::H, _) if modifiers.ctrl => {
+                            self.toggle_panel(Panel::History);
+                            None
                         }
-                        Key::Enter => Equals,
-                        Key::Backspace => Backspace,
-                        Key::Escape if self.show_history => {
-                            self.show_history = false;
-                            continue;
-                        }
-                        Key::Escape => Clear,
-                        Key::Delete => ClearEntry,
-                        Key::F9 => Negate,
-                        _ => continue,
+                        _ => None,
                     };
-                    context.input_mut(|input| input.consume_key(Modifiers::NONE, key));
+                    if action.is_some() {
+                        ctx.input_mut(|i| i.consume_key(modifiers, key));
+                    }
                     action
                 }
                 Event::Copy => {
-                    if let Some(number) = self.calculator.number_for_clipboard() {
-                        context.copy_text(number);
+                    if let Some(value) = self.standard.number_for_clipboard() {
+                        ctx.copy_text(value.replace(',', "."));
                     }
-                    continue;
+                    None
                 }
                 Event::Paste(text) => {
-                    self.calculator.paste_number(&text);
-                    self.show_history = false;
-                    continue;
+                    self.standard.paste_number(&text);
+                    None
                 }
-                _ => continue,
+                _ => None,
             };
-            self.calculator.press(action);
-            self.show_history = false;
+            if let Some(action) = action {
+                self.standard.press(action);
+            }
         }
     }
 
-    fn header(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Калькулятор").size(23.0).strong().color(TEXT));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let label = if self.show_history {
-                    "К кнопкам"
-                } else {
-                    "История"
-                };
-                if ui
-                    .add(chip(label, true).min_size(Vec2::new(93.0, 31.0)))
-                    .clicked()
-                {
-                    self.show_history = !self.show_history;
-                }
-            });
-        });
+    fn toggle_panel(&mut self, panel: Panel) {
+        self.panel = if self.panel == Some(panel) {
+            None
+        } else {
+            Some(panel)
+        };
     }
 
-    fn display(&self, ui: &mut Ui) {
-        Frame::new()
-            .fill(DISPLAY)
-            .stroke(Stroke::new(1.0_f32, BORDER))
-            .corner_radius(17)
-            .inner_margin(Margin::symmetric(17, 13))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let equation = if self.calculator.equation().is_empty() {
-                    " "
-                } else {
-                    self.calculator.equation()
-                };
-                display_line(ui, equation, 16.0, MUTED, 23.0);
-                let value = self.calculator.display();
-                let font_size = (ui.available_width() / (value.chars().count() as f32 * 0.66))
-                    .clamp(17.0, 49.0);
-                display_line(ui, &value, font_size, TEXT, 61.0);
-            });
+    fn change_page(&mut self, page: Page) {
+        if page == Page::Settings && self.page != Page::Settings {
+            self.previous_page = self.page;
+        }
+        self.page = page;
+        self.menu = false;
+        self.panel = None;
     }
 
-    fn keys(&mut self, ui: &mut Ui) {
-        let width = ui.available_width();
-        let gap = ui.spacing().item_spacing.x;
-        ui.horizontal(|ui| {
-            let key_width = (width - 4.0 * gap) / 5.0;
-            for (label, action, hint) in MEMORY_KEYS {
-                let enabled = !matches!(action, MemoryClear | MemoryRecall)
-                    || self.calculator.memory.is_some();
-                if ui
-                    .add_enabled(
-                        enabled,
-                        chip(label, self.calculator.memory.is_some())
-                            .min_size(Vec2::new(key_width, 32.0)),
-                    )
-                    .on_hover_text(hint)
-                    .clicked()
-                {
-                    self.calculator.press(action);
+    fn header(&mut self, ui: &mut Ui, bounds: Rect, palette: Palette, docked: bool) {
+        let top = bounds.top();
+        let left = bounds.left();
+        let right = bounds.right();
+        if self.page == Page::Settings {
+            if control(
+                ui,
+                rect(left + 3.0, top + 5.0, 40.0, 40.0),
+                glyph("\u{e72b}", "Back", 16.0),
+                Tone::Clear,
+                palette,
+            ) {
+                self.change_page(self.previous_page);
+            }
+        } else if !self.pinned
+            && control(
+                ui,
+                rect(left + 3.0, top + 5.0, 40.0, 40.0),
+                glyph(ICON_MENU, "Open navigation", 16.0),
+                Tone::Clear,
+                palette,
+            )
+        {
+            self.menu = !self.menu;
+        }
+
+        if !self.pinned {
+            label(
+                ui,
+                rect(left + 47.0, top + 5.0, 205.0, 40.0),
+                self.page.title(),
+                semibold(20.0),
+                palette.ink,
+                Align2::LEFT_CENTER,
+            );
+        }
+
+        if self.page == Page::Standard {
+            let pin_x = if self.pinned {
+                right - 43.0
+            } else {
+                left + 137.0
+            };
+            if control(
+                ui,
+                rect(pin_x, top + 5.0, 38.0, 40.0),
+                glyph(
+                    ICON_COMPACT,
+                    if self.pinned {
+                        "Exit always on top"
+                    } else {
+                        "Keep on top"
+                    },
+                    16.0,
+                ),
+                Tone::Clear,
+                palette,
+            ) {
+                self.toggle_pin(ui.ctx());
+            }
+            if !self.pinned
+                && !docked
+                && control(
+                    ui,
+                    rect(right - 43.0, top + 5.0, 38.0, 40.0),
+                    glyph(ICON_HISTORY, "History", 16.0),
+                    Tone::Clear,
+                    palette,
+                )
+            {
+                self.toggle_panel(Panel::History);
+            }
+        }
+    }
+
+    fn standard(&mut self, ui: &mut Ui, bounds: Rect, palette: Palette, panel_open: bool) {
+        let gap = 2.0;
+        let display_top = bounds.top()
+            + if self.pinned {
+                24.0
+            } else {
+                (bounds.height() * 0.14).max(69.0)
+            };
+        let keypad_top = if self.pinned {
+            bounds.top() + 80.0
+        } else {
+            bounds.top() + (bounds.height() * 0.36).max(174.0)
+        };
+        let memory_height = if self.pinned { 0.0 } else { 32.0 };
+        let lhs = bounds.left() + 4.0;
+        let equation = english(self.standard.equation());
+        label(
+            ui,
+            rect(lhs, display_top - 15.0, bounds.width() - 18.0, 22.0),
+            &equation,
+            font(14.0),
+            palette.secondary,
+            Align2::RIGHT_CENTER,
+        );
+        let display = group_number(&english(&self.standard.display()));
+        let display_width = bounds.width() - 19.0;
+        let display_height = (keypad_top - memory_height - display_top - 1.0).max(25.0);
+        let display_size = (display_width / (display.chars().count().max(1) as f32 * 0.56))
+            .clamp(17.0, if self.pinned { 31.0 } else { 46.0 });
+        let display_box = rect(lhs + 3.0, display_top - 3.0, display_width, display_height);
+        label(
+            ui,
+            display_box,
+            &display,
+            semibold(display_size),
+            palette.ink,
+            Align2::RIGHT_CENTER,
+        );
+
+        if !self.pinned {
+            let width = (bounds.width() - 8.0) / 6.0;
+            let memory = [
+                ("\u{f754}", Action::MemoryClear, "Clear memory"),
+                ("\u{f755}", Action::MemoryRecall, "Recall memory"),
+                ("\u{f757}", Action::MemoryAdd, "Add to memory"),
+                ("\u{f758}", Action::MemorySubtract, "Subtract from memory"),
+                ("\u{f756}", Action::MemoryStore, "Store in memory"),
+            ];
+            let has_memory = self.standard.memory.is_some();
+            for (i, (text, action, hint)) in memory.into_iter().enumerate() {
+                let enabled = i >= 2 || has_memory;
+                if control(
+                    ui,
+                    rect(lhs + i as f32 * width, keypad_top - 33.0, width, 31.0),
+                    glyph(text, hint, 12.0),
+                    if enabled { Tone::Clear } else { Tone::Disabled },
+                    palette,
+                ) {
+                    self.standard.press(action);
                 }
             }
-        });
-        ui.add_space(4.0);
+            if control(
+                ui,
+                rect(lhs + 5.0 * width, keypad_top - 33.0, width, 31.0),
+                glyph("\u{e61d}", "Memory", 12.0),
+                if has_memory {
+                    Tone::Clear
+                } else {
+                    Tone::Disabled
+                },
+                palette,
+            ) {
+                self.toggle_panel(Panel::Memory);
+            }
+        }
 
-        let key_width = (width - 3.0 * gap) / 4.0;
-        let row_spacing = ui.spacing().item_spacing.y;
-        let key_height = ((ui.available_height() - 5.0 * row_spacing) / 6.0).clamp(35.0, 96.0);
-        for row in KEYPAD {
-            ui.horizontal(|ui| {
-                for (label, action, hint) in row {
-                    let (fill, color, size) = match action {
-                        Equals => (ACCENT, DISPLAY, 30.0),
-                        Binary(_) => (OPERATOR, ACCENT, 27.0),
-                        Digit(_) | Decimal => (NUMBER, TEXT, 25.0),
-                        _ => (FUNCTION, MUTED, 19.0),
-                    };
-                    let button = Button::new(RichText::new(label).size(size).color(color))
-                        .fill(fill)
-                        .corner_radius(10);
-                    let mut response = ui.add_sized([key_width, key_height], button);
-                    if !hint.is_empty() {
-                        response = response.on_hover_text(hint);
-                    }
-                    if response.clicked() {
-                        self.calculator.press(action);
-                    }
-                }
-            });
+        if panel_open {
+            return;
+        }
+        let width = (bounds.width() - 8.0 - gap * 3.0) / 4.0;
+        let height = (bounds.bottom() - 4.0 - keypad_top - gap * 5.0) / 6.0;
+        for (i, (face, action, tone)) in keypad().into_iter().enumerate() {
+            let x = lhs + (i % 4) as f32 * (width + gap);
+            let y = keypad_top + (i / 4) as f32 * (height + gap);
+            if control(ui, rect(x, y, width, height), face, tone, palette) {
+                self.standard.press(action);
+            }
         }
     }
 
-    fn history(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("История вычислений").size(18.0).color(TEXT));
-            if !self.calculator.history.is_empty() {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(chip("Очистить", false)).clicked() {
-                        self.calculator.history.clear();
-                    }
+    fn panel(&mut self, ui: &mut Ui, area: Rect, palette: Palette, docked: bool) {
+        let Some(panel) = self.panel.or(docked.then_some(Panel::History)) else {
+            return;
+        };
+        ui.painter()
+            .rect_filled(area, 0.0, if docked { palette.bg } else { palette.layered });
+        if docked {
+            for (index, (name, view)) in [("History", Panel::History), ("Memory", Panel::Memory)]
+                .into_iter()
+                .enumerate()
+            {
+                let tab = rect(
+                    area.left() + 4.0 + 85.0 * index as f32,
+                    area.top() + 1.0,
+                    80.0,
+                    36.0,
+                );
+                if control(ui, tab, caption(name, name, 14.0), Tone::Clear, palette) {
+                    self.panel = Some(view);
+                }
+                if panel == view {
+                    ui.painter().line_segment(
+                        [
+                            Pos2::new(tab.left() + 23.0, tab.bottom() - 4.0),
+                            Pos2::new(tab.right() - 23.0, tab.bottom() - 4.0),
+                        ],
+                        egui::Stroke::new(3.0_f32, palette.accent),
+                    );
+                }
+            }
+        }
+        let list_top = area.top() + if docked { 46.0 } else { 10.0 };
+        let list_rect = Rect::from_min_max(
+            Pos2::new(area.left() + 6.0, list_top),
+            Pos2::new(area.right() - 6.0, (area.bottom() - 49.0).max(list_top)),
+        );
+        let mut selected = None;
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt(("items", panel == Panel::History))
+                .max_rect(list_rect),
+            |ui| {
+                ui.set_clip_rect(list_rect);
+                egui::ScrollArea::vertical()
+                    .max_height(list_rect.height())
+                    .show(ui, |ui| {
+                        ui.set_width(list_rect.width() - 12.0);
+                        match panel {
+                            Panel::History if self.standard.history.is_empty() => {
+                                ui.label("There's no history yet.");
+                            }
+                            Panel::Memory if self.standard.memory.is_none() => {
+                                ui.label("There's nothing saved in memory.");
+                            }
+                            Panel::History => {
+                                for (index, item) in self.standard.history.iter().enumerate().rev()
+                                {
+                                    let title = format!(
+                                        "{}\n{}",
+                                        english(&item.expression),
+                                        english(&calculator::format_number(item.result))
+                                    );
+                                    if ui
+                                        .add_sized(
+                                            [ui.available_width(), 52.0],
+                                            egui::Button::new(RichText::new(title).size(18.0))
+                                                .frame(false),
+                                        )
+                                        .clicked()
+                                    {
+                                        selected = Some(index);
+                                    }
+                                }
+                            }
+                            Panel::Memory => {
+                                for (index, item) in self.standard.memory_items().enumerate() {
+                                    if ui
+                                        .add_sized(
+                                            [ui.available_width(), 43.0],
+                                            egui::Button::new(
+                                                RichText::new(english(&calculator::format_number(
+                                                    item,
+                                                )))
+                                                .size(23.0),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .clicked()
+                                    {
+                                        selected = Some(index);
+                                    }
+                                }
+                            }
+                        }
+                    });
+            },
+        );
+        if let Some(index) = selected {
+            match panel {
+                Panel::History => self.standard.recall_history(index),
+                Panel::Memory => self.standard.recall_memory(index),
+            }
+            if !docked {
+                self.panel = None;
+            }
+        }
+        let clear_text = if panel == Panel::History {
+            "Clear history"
+        } else {
+            "Clear memory"
+        };
+        if control(
+            ui,
+            rect(area.right() - 44.0, area.bottom() - 43.0, 39.0, 37.0),
+            glyph("\u{e74d}", clear_text, 16.0),
+            Tone::Clear,
+            palette,
+        ) {
+            if panel == Panel::History {
+                self.standard.history.clear();
+            } else {
+                self.standard.press(Action::MemoryClear);
+            }
+        }
+    }
+
+    fn menu(&mut self, ctx: &Context, bounds: Rect, palette: Palette) {
+        if !self.menu {
+            return;
+        }
+        let width = bounds.width().min(256.0);
+        let max_height = bounds.height();
+        egui::Area::new(Id::new("navigation"))
+            .fixed_pos(bounds.min)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let area = Rect::from_min_size(ui.min_rect().min, Vec2::new(width, max_height));
+                ui.allocate_rect(area, Sense::hover());
+                ui.painter().rect_filled(area, 7.0, palette.layered);
+                if control(
+                    ui,
+                    rect(area.left() + 3.0, area.top() + 5.0, 40.0, 40.0),
+                    glyph(ICON_MENU, "Close navigation", 16.0),
+                    Tone::Clear,
+                    palette,
+                ) {
+                    self.menu = false;
+                }
+                let items_rect = Rect::from_min_max(
+                    Pos2::new(area.left() + 4.0, area.top() + 48.0),
+                    Pos2::new(area.right() - 4.0, area.bottom() - 53.0),
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(items_rect), |ui| {
+                    ui.set_clip_rect(items_rect);
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .max_height(items_rect.height())
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("  Calculator")
+                                    .color(palette.secondary)
+                                    .strong(),
+                            );
+                            ui.add_space(5.0);
+                            for (page, code) in [
+                                (Page::Standard, "\u{e8ef}"),
+                                (Page::Scientific, "\u{e95c}"),
+                                (Page::Graphing, "\u{e9d9}"),
+                                (Page::Programmer, "\u{e943}"),
+                                (Page::Date, "\u{e787}"),
+                            ] {
+                                self.nav_entry(ui, page, code, palette);
+                            }
+                            ui.add_space(7.0);
+                            ui.label(
+                                RichText::new("  Converter")
+                                    .color(palette.secondary)
+                                    .strong(),
+                            );
+                            for &kind in Converter::ALL {
+                                self.nav_entry(ui, Page::Convert(kind), kind.icon(), palette);
+                            }
+                        });
                 });
-            }
-        });
-        if self.calculator.history.is_empty() {
-            ui.label(RichText::new("Завершённые вычисления появятся здесь.").color(MUTED));
-        }
-
-        let mut recalled = None;
-        ScrollArea::vertical().show(ui, |ui| {
-            for (index, item) in self.calculator.history.iter().enumerate().rev() {
-                let label = format!("{}\n{}", item.expression, format_number(item.result));
-                if ui
-                    .add_sized(
-                        [ui.available_width(), 57.0],
-                        Button::new(RichText::new(label).size(18.0).color(TEXT))
-                            .fill(FUNCTION)
-                            .corner_radius(10),
-                    )
-                    .clicked()
-                {
-                    recalled = Some(index);
+                let settings = rect(area.left() + 4.0, area.bottom() - 45.0, width - 8.0, 39.0);
+                if control(
+                    ui,
+                    settings,
+                    caption("Settings", "Settings", 14.0),
+                    Tone::Clear,
+                    palette,
+                ) {
+                    self.change_page(Page::Settings);
                 }
-            }
-        });
-        if let Some(index) = recalled {
-            self.calculator.recall_history(index);
-            self.show_history = false;
+                ui.painter().text(
+                    settings.left_center() + Vec2::new(15.0, 0.0),
+                    Align2::CENTER_CENTER,
+                    "\u{e713}",
+                    icon_font(16.0),
+                    palette.ink,
+                );
+            });
+        if ctx.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|pos| pos.x > bounds.left() + width)
+        }) {
+            self.menu = false;
         }
+    }
+
+    fn nav_entry(&mut self, ui: &mut Ui, page: Page, code: &str, palette: Palette) {
+        let size = Vec2::new(ui.available_width(), 38.0);
+        let (bounds, _) = ui.allocate_exact_size(size, Sense::hover());
+        let selected = self.page == page;
+        if control(
+            ui,
+            bounds,
+            nav_face(page.title(), code),
+            if selected { Tone::Number } else { Tone::Clear },
+            palette,
+        ) {
+            self.change_page(page);
+        }
+        if selected {
+            ui.painter().rect_filled(
+                rect(bounds.left() + 2.0, bounds.center().y - 8.0, 3.0, 16.0),
+                2.0,
+                palette.accent,
+            );
+        }
+    }
+
+    fn settings(&mut self, ui: &mut Ui) {
+        ui.heading("Appearance");
+        ui.add_space(7.0);
+        ui.label("App theme");
+        ui.radio_value(&mut self.theme, Theme::Light, "Light");
+        ui.radio_value(&mut self.theme, Theme::Dark, "Dark");
+        ui.radio_value(&mut self.theme, Theme::System, "Use system setting");
+        ui.add_space(18.0);
+        ui.heading("About");
+        ui.label(concat!("Calculator ", env!("CARGO_PKG_VERSION")));
+        ui.hyperlink_to(
+            "Open-source reference",
+            "https://github.com/microsoft/calculator",
+        );
+        ui.collapsing("Microsoft Calculator license", |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(220.0)
+                .show(ui, |ui| {
+                    ui.label(include_str!("../../LICENSE-MICROSOFT-CALCULATOR"));
+                    ui.label(include_str!("../../NOTICE-MICROSOFT-CALCULATOR.txt"));
+                });
+        });
     }
 }
 
-impl eframe::App for CalculatorApp {
-    fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
-        self.keyboard(context);
+impl App {
+    fn render(&mut self, ctx: &Context) {
+        let dark = self.theme_is_dark(ctx);
+        if self.applied_theme != Some(dark) {
+            self.applied_theme = Some(dark);
+            ctx.set_visuals(if dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            });
+            ctx.send_viewport_cmd(ViewportCommand::SetTheme(if dark {
+                egui::SystemTheme::Dark
+            } else {
+                egui::SystemTheme::Light
+            }));
+        }
+        let palette = Palette::new(dark);
+        self.keyboard(ctx);
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(BACKGROUND).inner_margin(Margin::same(16)))
-            .show(context, |ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(7.0, 7.0);
-                self.header(ui);
-                ui.add_space(4.0);
-                self.display(ui);
-                ui.add_space(4.0);
-                if self.show_history {
-                    self.history(ui);
+            .frame(egui::Frame::new().fill(palette.bg))
+            .show(ctx, |ui| {
+                let bounds = ui.max_rect();
+                let docked = self.page == Page::Standard && bounds.width() >= 620.0 && !self.pinned;
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+                if self.page == Page::Standard {
+                    let split = if docked {
+                        bounds.right() - (bounds.width() * 0.35).max(250.0)
+                    } else {
+                        bounds.right()
+                    };
+                    let calc = Rect::from_min_max(bounds.min, Pos2::new(split, bounds.bottom()));
+                    self.standard(ui, calc, palette, self.panel.is_some() && !docked);
+                    if docked {
+                        self.panel(
+                            ui,
+                            Rect::from_min_max(Pos2::new(split, bounds.top() + 5.0), bounds.max),
+                            palette,
+                            true,
+                        );
+                    } else if self.panel.is_some() {
+                        self.panel(
+                            ui,
+                            Rect::from_min_max(
+                                Pos2::new(bounds.left(), bounds.top() + bounds.height() * 0.36),
+                                bounds.max,
+                            ),
+                            palette,
+                            false,
+                        );
+                    }
+                    self.header(ui, calc, palette, docked);
                 } else {
-                    self.keys(ui);
+                    let content = bounds.shrink2(Vec2::new(5.0, 0.0));
+                    let content = Rect::from_min_max(
+                        Pos2::new(content.left(), bounds.top() + 54.0),
+                        content.max,
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
+                        if self.page == Page::Settings {
+                            ui.add_space(12.0);
+                            self.settings(ui);
+                        } else {
+                            self.modes.show(self.page, ui, palette);
+                        }
+                    });
+                    self.header(ui, bounds, palette, false);
                 }
+                self.menu(ctx, bounds, palette);
             });
     }
 }
 
-fn display_line(ui: &mut Ui, text: &str, size: f32, color: Color32, height: f32) {
-    let width = ui.available_width();
-    ui.allocate_ui_with_layout(
-        [width, height].into(),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            ui.add(Label::new(RichText::new(text).size(size).color(color)).truncate());
+impl eframe::App for App {
+    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.render(ctx);
+    }
+}
+
+fn text_key(text: &str) -> Option<Action> {
+    use Action::*;
+    Some(match text {
+        "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
+            Digit(text.as_bytes()[0] as char)
+        }
+        "." | "," => Decimal,
+        "+" => Binary(Operator::Add),
+        "-" | "−" => Binary(Operator::Subtract),
+        "*" | "×" => Binary(Operator::Multiply),
+        "/" | "÷" => Binary(Operator::Divide),
+        "%" => Percent,
+        "=" => Equals,
+        "@" => Root,
+        _ => return None,
+    })
+}
+
+fn keypad() -> [(Face<'static>, Action, Tone); 24] {
+    use Action::*;
+    use Tone::{Accent, Fill, Number};
+    [
+        (glyph("\u{e94c}", "Percent", 16.0), Percent, Fill),
+        (caption("CE", "Clear entry", 14.0), ClearEntry, Fill),
+        (caption("C", "Clear", 14.0), Clear, Fill),
+        (glyph("\u{e94f}", "Backspace", 16.0), Backspace, Fill),
+        (glyph("\u{f7c9}", "Reciprocal", 16.0), Inverse, Fill),
+        (glyph("\u{f7c8}", "Square", 16.0), Square, Fill),
+        (glyph("\u{f899}", "Square root", 16.0), Root, Fill),
+        (
+            glyph("\u{e94a}", "Divide", 16.0),
+            Binary(Operator::Divide),
+            Fill,
+        ),
+        (caption("7", "7", 16.0), Digit('7'), Number),
+        (caption("8", "8", 16.0), Digit('8'), Number),
+        (caption("9", "9", 16.0), Digit('9'), Number),
+        (
+            glyph("\u{e947}", "Multiply", 16.0),
+            Binary(Operator::Multiply),
+            Fill,
+        ),
+        (caption("4", "4", 16.0), Digit('4'), Number),
+        (caption("5", "5", 16.0), Digit('5'), Number),
+        (caption("6", "6", 16.0), Digit('6'), Number),
+        (
+            glyph("\u{e949}", "Subtract", 16.0),
+            Binary(Operator::Subtract),
+            Fill,
+        ),
+        (caption("1", "1", 16.0), Digit('1'), Number),
+        (caption("2", "2", 16.0), Digit('2'), Number),
+        (caption("3", "3", 16.0), Digit('3'), Number),
+        (glyph("\u{e948}", "Add", 16.0), Binary(Operator::Add), Fill),
+        (glyph("\u{f898}", "Change sign", 16.0), Negate, Number),
+        (caption("0", "0", 16.0), Digit('0'), Number),
+        (caption(".", "Decimal separator", 16.0), Decimal, Number),
+        (glyph("\u{e94e}", "Equals", 16.0), Equals, Accent),
+    ]
+}
+
+#[derive(Clone, Copy)]
+enum Tone {
+    Clear,
+    Fill,
+    Number,
+    Accent,
+    Disabled,
+}
+
+struct Face<'a> {
+    text: &'a str,
+    name: &'a str,
+    size: f32,
+    icon: bool,
+    leading_icon: Option<&'a str>,
+}
+
+fn caption<'a>(text: &'a str, name: &'a str, size: f32) -> Face<'a> {
+    Face {
+        text,
+        name,
+        size,
+        icon: false,
+        leading_icon: None,
+    }
+}
+
+fn glyph<'a>(text: &'a str, name: &'a str, size: f32) -> Face<'a> {
+    Face {
+        icon: true,
+        ..caption(text, name, size)
+    }
+}
+
+fn nav_face<'a>(text: &'a str, symbol: &'a str) -> Face<'a> {
+    Face {
+        leading_icon: Some(symbol),
+        ..caption(text, text, 14.0)
+    }
+}
+
+fn control(ui: &mut Ui, bounds: Rect, face: Face<'_>, tone: Tone, palette: Palette) -> bool {
+    let enabled = !matches!(tone, Tone::Disabled);
+    let id = ui
+        .id()
+        .with((face.name, bounds.min.x.to_bits(), bounds.min.y.to_bits()));
+    let response = ui.interact(
+        bounds,
+        id,
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
         },
     );
-}
-
-fn chip(label: &str, active: bool) -> Button<'_> {
-    let color = if active { ACCENT } else { MUTED };
-    Button::new(RichText::new(label).size(14.0).color(color))
-        .fill(FUNCTION)
-        .corner_radius(8)
-}
-
-fn calculator_icon() -> egui::IconData {
-    const SIDE: u32 = 32;
-    let mut rgba = vec![0; (SIDE * SIDE * 4) as usize];
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let color = match (x, y) {
-                (7..=24, 7..=12) | (20..=24, 16..=24) => ACCENT,
-                (7..=11 | 13..=17, 16..=19 | 21..=24) => MUTED,
-                (5..=26, 3..=28) | (3..=28, 5..=26) => OPERATOR,
-                _ => continue,
-            };
-            let offset = ((y * SIDE + x) * 4) as usize;
-            rgba[offset..offset + 4].copy_from_slice(&color.to_array());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, face.name));
+    if ui.is_rect_visible(bounds) {
+        let fill = match (tone, response.hovered() || response.has_focus()) {
+            (Tone::Accent, true) => palette.accent_hover,
+            (Tone::Accent, false) => palette.accent,
+            (Tone::Disabled, _) | (Tone::Clear, false) => Color32::TRANSPARENT,
+            (_, true) => palette.motion,
+            (Tone::Number, false) => palette.number,
+            (Tone::Fill, false) => palette.button,
+        };
+        let border = if matches!(tone, Tone::Number | Tone::Fill) {
+            egui::Stroke::new(1.0_f32, palette.border)
+        } else {
+            egui::Stroke::NONE
+        };
+        ui.painter()
+            .rect(bounds, 5.0, fill, border, egui::StrokeKind::Inside);
+        let color = match tone {
+            Tone::Accent => palette.on_accent,
+            Tone::Disabled => palette.muted,
+            _ => palette.ink,
+        };
+        if let Some(icon) = face.leading_icon {
+            ui.painter().text(
+                bounds.left_center() + Vec2::new(20.0, 0.0),
+                Align2::CENTER_CENTER,
+                icon,
+                icon_font(16.0),
+                color,
+            );
+            ui.painter().text(
+                bounds.left_center() + Vec2::new(45.0, 0.0),
+                Align2::LEFT_CENTER,
+                face.text,
+                font(face.size),
+                color,
+            );
+        } else {
+            ui.painter().text(
+                bounds.center(),
+                Align2::CENTER_CENTER,
+                face.text,
+                if face.icon {
+                    icon_font(face.size)
+                } else {
+                    font(face.size)
+                },
+                color,
+            );
+        }
+        if response.has_focus() && !response.hovered() {
+            ui.painter().rect_stroke(
+                bounds.shrink(2.0),
+                4.0,
+                egui::Stroke::new(1.0_f32, palette.secondary),
+                egui::StrokeKind::Inside,
+            );
         }
     }
-    egui::IconData {
-        rgba,
-        width: SIDE,
-        height: SIDE,
+    let activated = response.clicked();
+    if face.name != face.text && enabled {
+        response.on_hover_text(face.name);
     }
+    enabled && activated
+}
+
+fn label(ui: &mut Ui, bounds: Rect, text: &str, font: FontId, color: Color32, align: Align2) {
+    let response = ui.interact(
+        bounds,
+        ui.id()
+            .with((bounds.min.x.to_bits(), bounds.min.y.to_bits(), "label")),
+        Sense::hover(),
+    );
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
+    ui.painter()
+        .with_clip_rect(bounds)
+        .text(align.pos_in_rect(&bounds), align, text, font, color);
+}
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect::from_min_size(Pos2::new(x, y), Vec2::new(width.max(0.0), height.max(0.0)))
+}
+
+fn english(value: &str) -> String {
+    value.replace(',', ".")
+}
+
+fn group_number(value: &str) -> String {
+    let (sign, unsigned) = value
+        .strip_prefix('−')
+        .map_or(("", value), |value| ("−", value));
+    let integer_end = unsigned.find('.').unwrap_or(unsigned.len());
+    let (integer, decimal) = unsigned.split_at(integer_end);
+    if integer.len() <= 3 || !integer.bytes().all(|byte| byte.is_ascii_digit()) {
+        return value.into();
+    }
+    let mut display = sign.to_owned();
+    for (index, digit) in integer.chars().enumerate() {
+        if index != 0 && (integer.len() - index) % 3 == 0 {
+            display.push(',');
+        }
+        display.push(digit);
+    }
+    display.push_str(decimal);
+    display
+}
+
+fn font(points: f32) -> FontId {
+    FontId::proportional(points)
+}
+fn semibold(points: f32) -> FontId {
+    FontId::new(points, FontFamily::Name("Segoe Semibold".into()))
+}
+fn icon_font(points: f32) -> FontId {
+    FontId::new(points, FontFamily::Name("Calculator Icons".into()))
+}
+
+fn configure_fonts(ctx: &Context) {
+    let mut fonts = FontDefinitions::default();
+    let fallback = fonts.families[&FontFamily::Proportional].clone();
+    fonts.font_data.insert(
+        "calculator-icons".into(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "assets/calculator-icons.ttf"
+        ))),
+    );
+    let system_root = std::env::var_os("WINDIR").map(std::path::PathBuf::from);
+    if let Some(root) = system_root {
+        for (filename, label) in [
+            ("segoeui.ttf", "segoe-ui"),
+            ("seguisb.ttf", "segoe-semibold"),
+            ("SegoeIcons.ttf", "segoe-icons"),
+        ] {
+            if let Ok(data) = std::fs::read(root.join("Fonts").join(filename)) {
+                fonts
+                    .font_data
+                    .insert(label.into(), Arc::new(FontData::from_owned(data)));
+            }
+        }
+    }
+    let family = |first: &str| {
+        let mut faces = fallback.clone();
+        if fonts.font_data.contains_key(first) {
+            faces.insert(0, first.to_owned());
+        }
+        faces
+    };
+    let proportional = family("segoe-ui");
+    let bold = family("segoe-semibold");
+    let mut icons = vec!["calculator-icons".to_owned()];
+    if fonts.font_data.contains_key("segoe-icons") {
+        icons.push("segoe-icons".to_owned());
+    }
+    fonts
+        .families
+        .insert(FontFamily::Proportional, proportional);
+    fonts
+        .families
+        .insert(FontFamily::Name("Segoe Semibold".into()), bold);
+    fonts
+        .families
+        .insert(FontFamily::Name("Calculator Icons".into()), icons);
+    ctx.set_fonts(fonts);
 }
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Калькулятор • Rust")
-            .with_inner_size([420.0, 610.0])
-            .with_min_inner_size([345.0, 510.0])
-            .with_icon(calculator_icon()),
+            .with_title("Calculator")
+            .with_inner_size(INIT_SIZE)
+            .with_min_inner_size(INIT_SIZE)
+            .with_icon(egui::IconData {
+                rgba: include_bytes!("assets/calculator-icon.rgba").to_vec(),
+                width: 32,
+                height: 32,
+            }),
         ..Default::default()
     };
     eframe::run_native(
-        "Калькулятор • Rust",
+        "Calculator",
         options,
         Box::new(|creation| {
-            let mut visuals = egui::Visuals::dark();
-            visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT);
-            visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
-            creation.egui_ctx.set_visuals(visuals);
-            Ok(Box::new(CalculatorApp::default()))
+            configure_fonts(&creation.egui_ctx);
+            Ok(Box::new(App::default()))
         }),
     )
+}
+
+#[cfg(test)]
+mod desktop_tests {
+    use super::*;
+
+    fn frame(ctx: &Context, app: &mut App, events: Vec<Event>) -> egui::FullOutput {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, INIT_SIZE)),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.render(ctx),
+        )
+    }
+
+    #[test]
+    fn standard_window_responds_to_its_keypad_at_the_reference_size() {
+        let ctx = Context::default();
+        configure_fonts(&ctx);
+        let mut app = App::default();
+        frame(&ctx, &mut app, vec![]);
+        for (x, y) in [
+            (121.0, 419.0),
+            (277.0, 419.0),
+            (199.0, 419.0),
+            (277.0, 474.0),
+        ] {
+            let pos = Pos2::new(x, y);
+            for pressed in [true, false] {
+                frame(
+                    &ctx,
+                    &mut app,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+        }
+        assert_eq!(app.standard.display(), "5");
+        assert_eq!(app.standard.equation(), "2 + 3 =");
+    }
+
+    #[test]
+    fn renders_calculator_modes_and_unit_categories() {
+        let ctx = Context::default();
+        configure_fonts(&ctx);
+        let mut app = App::default();
+        let pages = [
+            Page::Standard,
+            Page::Scientific,
+            Page::Graphing,
+            Page::Programmer,
+            Page::Date,
+            Page::Settings,
+        ];
+        for page in pages
+            .into_iter()
+            .chain(Converter::ALL[1..].iter().copied().map(Page::Convert))
+        {
+            app.change_page(page);
+            assert!(
+                !frame(&ctx, &mut app, vec![]).shapes.is_empty(),
+                "{}",
+                page.title()
+            );
+        }
+    }
 }
