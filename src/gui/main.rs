@@ -16,7 +16,7 @@ use std::sync::Arc;
 const ICON_MENU: &str = "\u{e700}";
 const ICON_HISTORY: &str = "\u{e81c}";
 const ICON_COMPACT: &str = "\u{ee49}";
-const INIT_SIZE: Vec2 = Vec2::new(332.0, 532.0);
+const INIT_SIZE: Vec2 = Vec2::new(322.0, 509.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Page {
@@ -115,6 +115,9 @@ struct App {
     language: Language,
     title_icon: Option<egui::TextureHandle>,
     save_failed: bool,
+    theme_open: bool,
+    about_open: bool,
+    theme_error: bool,
     standard: Calculator,
     modes: Modes,
     page: Page,
@@ -165,6 +168,7 @@ impl App {
             ] {
                 if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
                     self.change_page(page);
+                    ctx.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Text(_))));
                     return;
                 }
             }
@@ -263,16 +267,17 @@ impl App {
         let left = bounds.left();
         let right = bounds.right();
         if self.page == Page::Settings {
-            if control(
+            label(
                 ui,
-                rect(left + 4.0, top + 5.0, 40.0, 40.0),
-                glyph("\u{e72b}", "Back", 16.0),
-                Tone::Clear,
-                palette,
-            ) {
-                self.change_page(self.previous_page);
-            }
-        } else if !self.pinned
+                rect(left + 24., top + 2., right - left - 30., 40.),
+                tr("Settings"),
+                semibold(19.5),
+                palette.ink,
+                Align2::LEFT_CENTER,
+            );
+            return;
+        }
+        if !self.pinned
             && control(
                 ui,
                 rect(left + 4.0, top + 5.0, 40.0, 40.0),
@@ -294,12 +299,23 @@ impl App {
                     40.0,
                 ),
                 self.page.title(),
-                semibold(20.0),
+                semibold(19.5),
                 palette.ink,
                 Align2::LEFT_CENTER,
             );
         }
 
+        if self.page == Page::Scientific
+            && control(
+                ui,
+                rect(right - 43., top + 5., 38., 40.),
+                glyph(ICON_HISTORY, "History", 16.),
+                Tone::Clear,
+                palette,
+            )
+        {
+            self.modes.toggle_history();
+        }
         if self.page == Page::Standard {
             let pin_x = if self.pinned {
                 right - 43.0
@@ -344,12 +360,12 @@ impl App {
             + if self.pinned {
                 24.0
             } else {
-                (bounds.height() * 0.14).max(69.0)
+                (bounds.height() * 0.14 + 1.0).max(69.0)
             };
         let keypad_top = if self.pinned {
             bounds.top() + 80.0
         } else {
-            bounds.top() + (bounds.height() * 0.362).max(174.0)
+            bounds.top() + (bounds.height() * 0.363).max(173.0)
         };
         let memory_height = if self.pinned { 0.0 } else { 32.0 };
         let lhs = bounds.left() + 4.0;
@@ -367,7 +383,7 @@ impl App {
         let display_height = (keypad_top - memory_height - display_top - 1.0).max(25.0);
         let display_size = (display_width / (display.chars().count().max(1) as f32 * 0.56))
             .clamp(17.0, if self.pinned { 31.0 } else { 46.0 });
-        let display_box = rect(lhs + 3.0, display_top - 6.0, display_width, display_height);
+        let display_box = rect(lhs + 3.0, display_top - 5.0, display_width, display_height);
         label(
             ui,
             display_box,
@@ -391,7 +407,7 @@ impl App {
                 let enabled = i >= 2 || has_memory;
                 if control(
                     ui,
-                    rect(lhs + i as f32 * width, keypad_top - 33.0, width, 31.0),
+                    rect(lhs + i as f32 * width, keypad_top - 32.0, width, 31.0),
                     glyph(text, hint, 16.0),
                     if enabled { Tone::Clear } else { Tone::Disabled },
                     palette,
@@ -401,7 +417,7 @@ impl App {
             }
             if control(
                 ui,
-                rect(lhs + 5.0 * width, keypad_top - 33.0, width, 31.0),
+                rect(lhs + 5.0 * width, keypad_top - 32.0, width, 31.0),
                 glyph("\u{e61d}", "Memory", 16.0),
                 if has_memory {
                     Tone::Clear
@@ -578,7 +594,7 @@ impl App {
                     self.menu = false;
                 }
                 let items_rect = Rect::from_min_max(
-                    Pos2::new(area.left() + 4.0, area.top() + 48.0),
+                    Pos2::new(area.left() + 4.0, area.top() + 53.0),
                     Pos2::new(area.right() - 4.0, area.bottom() - 53.0),
                 );
                 ui.scope_builder(egui::UiBuilder::new().max_rect(items_rect), |ui| {
@@ -590,7 +606,7 @@ impl App {
                             ui.label(
                                 RichText::new(tr("  Calculator"))
                                     .color(palette.secondary)
-                                    .strong(),
+                                    .font(semibold(14.0)),
                             );
                             ui.add_space(5.0);
                             for (page, code) in [
@@ -602,12 +618,13 @@ impl App {
                             ] {
                                 self.nav_entry(ui, page, code, palette);
                             }
-                            ui.add_space(7.0);
+                            ui.add_space(11.0);
                             ui.label(
                                 RichText::new(tr("  Converter"))
                                     .color(palette.secondary)
-                                    .strong(),
+                                    .font(semibold(14.0)),
                             );
+                            ui.add_space(5.0);
                             for &kind in Converter::ALL {
                                 self.nav_entry(ui, Page::Convert(kind), kind.icon(), palette);
                             }
@@ -657,7 +674,111 @@ impl App {
     }
 
     fn settings(&mut self, ui: &mut Ui) {
-        ui.heading(tr("Language"));
+        let p = Palette::new(self.theme_is_dark(ui.ctx()));
+        ui.visuals_mut().override_text_color = Some(p.ink);
+        ui.add_space(8.);
+        let heading = |ui: &mut Ui, name: &str| {
+            ui.label(RichText::new(tr(name)).font(semibold(14.)));
+            ui.add_space(5.);
+        };
+        let card = |ui: &mut Ui, title: &str, detail: &str, open: &mut bool| {
+            let (r, resp) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 68.), Sense::click());
+            ui.painter()
+                .rect_filled(r, 4., if resp.hovered() { p.button } else { p.layered });
+            label(
+                ui,
+                rect(r.left() + 16., r.top() + 13., r.width() - 52., 21.),
+                title,
+                font(14.),
+                p.ink,
+                Align2::LEFT_CENTER,
+            );
+            label(
+                ui,
+                rect(r.left() + 16., r.top() + 34., r.width() - 36., 19.),
+                detail,
+                font(12.),
+                p.secondary,
+                Align2::LEFT_CENTER,
+            );
+            ui.painter().text(
+                r.right_center() - Vec2::new(23., 0.),
+                Align2::CENTER_CENTER,
+                if *open { "\u{e70e}" } else { "\u{e70d}" },
+                icon_font(12.),
+                p.ink,
+            );
+            if resp.clicked() {
+                *open = !*open;
+            }
+        };
+        heading(ui, "Appearance");
+        card(
+            ui,
+            tr("App theme"),
+            if russian() {
+                "Выберите тему приложения"
+            } else {
+                "Select which app theme to display"
+            },
+            &mut self.theme_open,
+        );
+        let old_theme = self.theme;
+        if self.theme_open {
+            ui.radio_value(&mut self.theme, Theme::Light, tr("Light"));
+            ui.radio_value(&mut self.theme, Theme::Dark, tr("Dark"));
+            ui.radio_value(&mut self.theme, Theme::System, tr("Use system setting"));
+        }
+        if old_theme != self.theme {
+            self.theme_error = Language::path().is_none_or(|p| {
+                let path = p.with_file_name("theme.txt");
+                std::fs::create_dir_all(path.parent().unwrap())
+                    .and_then(|_| {
+                        std::fs::write(
+                            path,
+                            match self.theme {
+                                Theme::Light => "light",
+                                Theme::Dark => "dark",
+                                Theme::System => "system",
+                            },
+                        )
+                    })
+                    .is_err()
+            });
+        }
+        if self.theme_error {
+            ui.label(if russian() {
+                "Не удалось сохранить тему"
+            } else {
+                "Could not save the theme"
+            });
+        }
+        ui.add_space(26.);
+        heading(ui, "About");
+        card(
+            ui,
+            tr("Calculator"),
+            concat!("Rust · ", env!("CARGO_PKG_VERSION")),
+            &mut self.about_open,
+        );
+        if self.about_open {
+            ui.hyperlink_to(
+                tr("Open-source reference"),
+                "https://github.com/microsoft/calculator",
+            );
+            ui.collapsing(tr("Microsoft Calculator license"), |ui| {
+                ui.label(include_str!("../../LICENSE-MICROSOFT-CALCULATOR"));
+                ui.label(include_str!("../../NOTICE-MICROSOFT-CALCULATOR.txt"));
+            });
+        }
+        ui.add_space(8.);
+        ui.hyperlink_to(
+            "GitHub",
+            "https://github.com/wBaob/rust-expression-calculator",
+        );
+        ui.add_space(15.);
+        heading(ui, "Language");
         let old = self.language;
         ui.horizontal_wrapped(|ui| {
             ui.radio_value(
@@ -682,32 +803,6 @@ impl App {
                 "Couldn't save language"
             });
         }
-        ui.add_space(14.0);
-        ui.heading(tr("Appearance"));
-        ui.add_space(7.0);
-        ui.label(tr("App theme"));
-        ui.radio_value(&mut self.theme, Theme::Light, tr("Light"));
-        ui.radio_value(&mut self.theme, Theme::Dark, tr("Dark"));
-        ui.radio_value(&mut self.theme, Theme::System, tr("Use system setting"));
-        ui.add_space(18.0);
-        ui.heading(tr("About"));
-        ui.label(format!(
-            "{} {}",
-            tr("Calculator"),
-            env!("CARGO_PKG_VERSION")
-        ));
-        ui.hyperlink_to(
-            tr("Open-source reference"),
-            "https://github.com/microsoft/calculator",
-        );
-        ui.collapsing(tr("Microsoft Calculator license"), |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(220.0)
-                .show(ui, |ui| {
-                    ui.label(include_str!("../../LICENSE-MICROSOFT-CALCULATOR"));
-                    ui.label(include_str!("../../NOTICE-MICROSOFT-CALCULATOR.txt"));
-                });
-        });
     }
 }
 
@@ -716,6 +811,20 @@ impl App {
         let ctx = ui.ctx().clone();
         let w = area.width();
         let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let offset = if self.page == Page::Settings {
+            if control(
+                ui,
+                rect(3., 1., 40., 31.),
+                glyph("\u{e72b}", "Back", 14.),
+                Tone::Clear,
+                p,
+            ) {
+                self.change_page(self.previous_page);
+            }
+            32.
+        } else {
+            0.
+        };
         let icon = self.title_icon.get_or_insert_with(|| {
             let img = app_icon(16).into_rgba8();
             ctx.load_texture(
@@ -726,20 +835,20 @@ impl App {
         });
         ui.painter().image(
             icon.id(),
-            rect(19., 9., 16., 16.),
+            rect(19. + offset, 9., 16., 16.),
             rect(0., 0., 1., 1.),
             Color32::WHITE,
         );
         label(
             ui,
-            rect(49., 1., w - 186., 32.),
+            rect(49. + offset, 1., w - 186. - offset, 32.),
             "Calculator",
             font(12.),
             p.ink,
             Align2::LEFT_CENTER,
         );
         let drag = ui.interact(
-            rect(0., 0., w - 138., 32.),
+            rect(offset * 1.4, 0., w - 138. - offset * 1.4, 32.),
             Id::new("caption"),
             Sense::click_and_drag(),
         );
@@ -859,7 +968,7 @@ impl App {
                         self.panel(
                             ui,
                             Rect::from_min_max(
-                                Pos2::new(bounds.left(), bounds.top() + bounds.height() * 0.362),
+                                Pos2::new(bounds.left(), bounds.top() + bounds.height() * 0.363),
                                 bounds.max,
                             ),
                             palette,
@@ -868,16 +977,24 @@ impl App {
                     }
                     self.header(ui, calc, palette, docked);
                 } else {
-                    let content = bounds.shrink2(Vec2::new(5.0, 0.0));
+                    let content = bounds.shrink2(Vec2::new(
+                        if self.page == Page::Graphing { 0. } else { 4. },
+                        0.0,
+                    ));
                     let content = Rect::from_min_max(
-                        Pos2::new(content.left(), bounds.top() + 54.0),
+                        Pos2::new(content.left(), bounds.top() + 52.0),
                         content.max,
                     );
                     ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
                         if self.page == Page::Settings {
-                            ui.add_space(12.0);
-                            egui::ScrollArea::vertical().show(ui, |ui| self.settings(ui));
+                            let inner = content.shrink2(Vec2::new(20., 0.));
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                                egui::ScrollArea::vertical().show(ui, |ui| self.settings(ui));
+                            });
                         } else {
+                            ui.style_mut().override_font_id = Some(font(14.));
+                            ui.visuals_mut().override_text_color = Some(palette.ink);
+                            ui.visuals_mut().button_frame = false;
                             self.modes.show(self.page, ui, palette);
                         }
                     });
@@ -1157,6 +1274,7 @@ fn configure_fonts(ctx: &Context) {
     if let Some(root) = system_root {
         for (filename, label) in [
             ("segoeui.ttf", "segoe-ui"),
+            ("segoeuil.ttf", "segoe-light"),
             ("seguisb.ttf", "segoe-semibold"),
             ("SegoeIcons.ttf", "segoe-icons"),
         ] {
@@ -1174,12 +1292,17 @@ fn configure_fonts(ctx: &Context) {
         }
         faces
     };
-    let proportional = family("segoe-ui");
+    let mut proportional = family("segoe-ui");
+    let light = family("segoe-light");
+    fonts
+        .families
+        .insert(FontFamily::Name("Light".into()), light);
     let bold = family("segoe-semibold");
     let mut icons = vec!["calculator-icons".to_owned()];
     if fonts.font_data.contains_key("segoe-icons") {
         icons.push("segoe-icons".to_owned());
     }
+    proportional.extend(icons.iter().cloned());
     fonts
         .families
         .insert(FontFamily::Proportional, proportional);
@@ -1298,6 +1421,14 @@ fn main() -> eframe::Result {
             }
             configure_fonts(&creation.egui_ctx);
             Ok(Box::new(App {
+                theme: match Language::path()
+                    .and_then(|p| std::fs::read_to_string(p.with_file_name("theme.txt")).ok())
+                    .as_deref()
+                {
+                    Some("dark") => Theme::Dark,
+                    Some("light") => Theme::Light,
+                    _ => Theme::System,
+                },
                 language,
                 ..Default::default()
             }))

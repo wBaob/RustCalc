@@ -4,7 +4,7 @@
 
 ## English
 
-Open **calculator-win11-rust-2.2.exe** on Windows x64. No Rust installation is needed to run the executable.
+Open **calculator-win11-rust-2.3.exe** on Windows x64. No Rust installation is needed to run the executable.
 
 ### Language
 
@@ -16,11 +16,11 @@ The first launch follows your Windows display language. Russian selects the Russ
 | --- | --- | --- |
 | Alt+1 | Standard | `200 + 10 % =` gives `220`. Operations run left to right. |
 | Alt+2 | Scientific | Enter `sin(90)` in DEG mode and press Enter. |
-| Alt+3 | Graphing | Enter `y=x^2` or `x^2+y^2=4`. Scroll to zoom and drag to pan. |
+| Alt+3 | Graphing | Select **ƒₓ**, enter `y=x^2` or `x^2+y^2=4`. Return to the plot with the graph button. Scroll to zoom and drag to pan. |
 | Alt+4 | Programmer | Select HEX, DEC, OCT or BIN. Change word size or toggle bits. |
 | Alt+5 | Date calculation | Compare two dates or add and subtract years, months and days. |
 
-The menu also includes 13 converters. Currency uses [Frankfurter](https://frankfurter.dev/) and needs internet access to load reference rates. The conversion amount stays on your PC.
+The default window measures 322 × 509 at 100% scale. Click either converter amount to change the direction. The menu also includes 13 converters. Currency uses [Frankfurter](https://frankfurter.dev/) and needs internet access to load reference rates. The conversion amount stays on your PC.
 
 In Standard, Enter evaluates, Esc resets, Delete clears the current entry, Backspace removes a digit and F9 changes the sign. Ctrl+C and Ctrl+V copy and paste numbers. MS stores a value, MR recalls it and MC clears memory. The history icon opens recent calculations. The pin button keeps the calculator above other windows.
 
@@ -44,7 +44,7 @@ Icons, unit labels, conversion factors and navigation glyphs are adapted from [M
 
 ## Русский
 
-Откройте **calculator-win11-rust-2.2.exe** в Windows x64. Для запуска готовой программы установка Rust не требуется.
+Откройте **calculator-win11-rust-2.3.exe** в Windows x64. Для запуска готовой программы установка Rust не требуется.
 
 ### Язык
 
@@ -56,11 +56,11 @@ Icons, unit labels, conversion factors and navigation glyphs are adapted from [M
 | --- | --- | --- |
 | Alt+1 | Обычный | `200 + 10 % =` даёт `220`. Действия выполняются слева направо. |
 | Alt+2 | Инженерный | В режиме DEG введите `sin(90)` и нажмите Enter. |
-| Alt+3 | Построение графиков | Введите `y=x^2` или `x^2+y^2=4`. Колесо мыши меняет масштаб, перетаскивание сдвигает график. |
+| Alt+3 | Построение графиков | Нажмите **ƒₓ** и введите `y=x^2` или `x^2+y^2=4`. Вернитесь к графику кнопкой с диаграммой. Колесо мыши меняет масштаб, перетаскивание сдвигает график. |
 | Alt+4 | Программист | Выберите HEX, DEC, OCT или BIN. Можно менять разрядность и переключать биты. |
 | Alt+5 | Вычисление даты | Сравните две даты или прибавьте и вычтите годы, месяцы и дни. |
 
-В меню есть 13 конвертеров. Для загрузки справочных курсов валют с [Frankfurter](https://frankfurter.dev/) нужен интернет. Сумма конвертации остаётся на компьютере.
+При масштабе 100% размер окна по умолчанию составляет 322 × 509. Чтобы изменить направление пересчёта, нажмите на нужное число. В меню есть 13 конвертеров. Для загрузки справочных курсов валют с [Frankfurter](https://frankfurter.dev/) нужен интернет. Сумма конвертации остаётся на компьютере.
 
 В обычном режиме Enter вычисляет результат, Esc сбрасывает вычисление, Delete очищает ввод, Backspace удаляет цифру, F9 меняет знак. Ctrl+C и Ctrl+V копируют и вставляют числа. MS сохраняет значение, MR вызывает его, MC очищает память. Значок журнала открывает недавние вычисления. Кнопка закрепления оставляет калькулятор поверх других окон.
 

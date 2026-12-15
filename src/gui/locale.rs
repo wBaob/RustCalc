@@ -33,7 +33,7 @@ pub fn russian() -> bool {
 }
 
 impl Language {
-    fn path() -> Option<PathBuf> {
+    pub(crate) fn path() -> Option<PathBuf> {
         Some(
             PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
                 .join("RustExpressionCalculator")
@@ -184,6 +184,10 @@ pub fn tr(text: &str) -> &str {
         "Gradians" => "Градианы",
         "Grams" => "грамм",
         "Graphing" => "Построение графиков",
+        "Inequalities" => "Неравенства",
+        "Copy graph" => "Копировать график",
+        "Zoom in" => "Увеличить",
+        "Zoom out" => "Уменьшить",
         "Grid" => "Сетка",
         "Hectares" => "гектаров",
         "Hectograms" => "гектограмм",

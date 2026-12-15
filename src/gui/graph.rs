@@ -12,6 +12,11 @@ pub(crate) struct Graph {
     angle: Angle,
     trace: bool,
     grid: bool,
+    editing: bool,
+    active: usize,
+    second: bool,
+    settings: bool,
+    copy_pending: bool,
 }
 impl Default for Graph {
     fn default() -> Self {
@@ -22,42 +27,267 @@ impl Default for Graph {
             angle: Angle::Radians,
             trace: false,
             grid: true,
+            editing: false,
+            active: 0,
+            second: false,
+            settings: false,
+            copy_pending: false,
         }
     }
 }
 impl Graph {
     pub(crate) fn show(&mut self, ui: &mut Ui, palette: Palette) {
         let bounds = ui.max_rect();
-        let header = rect(
-            bounds.left() + 2.0,
-            bounds.top() + 1.0,
-            bounds.width() - 4.0,
-            28.0,
-        );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(header), |ui| {
-            ui.horizontal(|ui| {
-                if ui.small_button(tr("Reset view")).clicked() {
-                    self.center = [0.0, 0.0];
-                    self.half_width = 10.0;
+        let right = bounds.right();
+        let top = bounds.top();
+        for i in 0..2 {
+            let b = rect(right - 76. + 32. * i as f32, top - 44., 32., 30.);
+            let on = self.editing == (i == 1);
+            if crate::control(
+                ui,
+                b,
+                if i == 0 {
+                    crate::glyph("\u{f770}", "Graphing", 16.)
+                } else {
+                    crate::glyph("\u{f893}", "Enter an expression", 16.)
+                },
+                if on {
+                    crate::Tone::Accent
+                } else {
+                    crate::Tone::Fill
+                },
+                palette,
+            ) {
+                self.editing = i == 1;
+            }
+        }
+        if !self.editing {
+            let mut paper = Palette::new(false);
+            paper.layered = Color32::WHITE;
+            paper.border = Color32::from_gray(227);
+            paper.muted = Color32::BLACK;
+            self.plot(ui, bounds, paper);
+            if self.copy_pending {
+                if let Some(img) = ui.input(|i| {
+                    i.events.iter().find_map(|e| {
+                        if let egui::Event::Screenshot { image, .. } = e {
+                            Some(image.clone())
+                        } else {
+                            None
+                        }
+                    })
+                }) {
+                    ui.ctx()
+                        .copy_image(img.region(&bounds, Some(ui.ctx().pixels_per_point())));
+                    self.copy_pending = false;
+                } else {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                    return;
                 }
-                if ui.small_button(self.angle.title()).clicked() {
-                    self.angle = self.angle.next();
+            }
+            for (i, (symbol, name)) in [
+                ("+", "Zoom in"),
+                ("−", "Zoom out"),
+                ("\u{e45e}", "Reset view"),
+                ("\u{e3b3}", "Trace"),
+                ("\u{e72d}", "Copy graph"),
+                ("\u{e3b4}", "Settings"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let b = if i < 3 {
+                    rect(
+                        right - 48.,
+                        bounds.bottom() - 120. + 37. * i as f32,
+                        40.,
+                        38.,
+                    )
+                } else {
+                    rect(right - 120. + 37. * (i - 3) as f32, top + 8., 38., 40.)
+                };
+                if crate::control(
+                    ui,
+                    b,
+                    if i < 2 {
+                        crate::caption(symbol, name, 18.)
+                    } else {
+                        crate::glyph(symbol, name, 16.)
+                    },
+                    if i == 3 && self.trace {
+                        crate::Tone::Accent
+                    } else {
+                        crate::Tone::Fill
+                    },
+                    Palette::new(true),
+                ) {
+                    match i {
+                        0 => self.half_width = (self.half_width / 1.5).max(0.001),
+                        1 => self.half_width = (self.half_width * 1.5).min(1e7),
+                        2 => {
+                            self.center = [0., 0.];
+                            self.half_width = 10.;
+                        }
+                        3 => self.trace = !self.trace,
+                        4 => {
+                            self.copy_pending = true;
+                            ui.ctx().request_repaint();
+                        }
+                        _ => self.settings = !self.settings,
+                    }
                 }
-                ui.checkbox(&mut self.trace, tr("Trace"));
-                ui.checkbox(&mut self.grid, tr("Grid"));
-            });
-        });
-        let plot = rect(
-            bounds.left() + 1.0,
-            bounds.top() + 33.0,
-            bounds.width() - 2.0,
-            (bounds.height() * 0.56).max(135.0),
+            }
+            if self.settings {
+                egui::Window::new(tr("Settings"))
+                    .collapsible(false)
+                    .resizable(false)
+                    .open(&mut self.settings)
+                    .show(ui.ctx(), |ui| {
+                        if ui.button(self.angle.title()).clicked() {
+                            self.angle = self.angle.next();
+                        }
+                        ui.checkbox(&mut self.grid, tr("Grid"));
+                        ui.checkbox(&mut self.trace, tr("Trace"));
+                    });
+            }
+            return;
+        }
+        let keypad = Rect::from_min_max(
+            egui::pos2(
+                bounds.left() + 4.,
+                top + 174. + (bounds.height() - 423.).max(0.) * 0.45,
+            ),
+            bounds.max - Vec2::splat(4.),
         );
-        self.plot(ui, plot, palette);
         let entry = Rect::from_min_max(
-            Pos2::new(bounds.left() + 3.0, plot.bottom() + 6.0),
-            bounds.max - Vec2::new(3.0, 4.0),
+            bounds.min + Vec2::new(5., 0.),
+            egui::pos2(right - 5., keypad.top() - 42.),
         );
+        let mut next = None;
+        ui.painter().hline(
+            bounds.x_range(),
+            keypad.top() - 41.,
+            Stroke::new(1_f32, palette.border),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(rect(
+                bounds.left() + 5.,
+                keypad.top() - 34.,
+                bounds.width() - 10.,
+                32.,
+            )),
+            |ui| {
+                ui.style_mut().override_font_id = Some(font(12.));
+                ui.horizontal(|ui| {
+                    for (title, ops) in [
+                        (
+                            format!("\u{f892}  {}  \u{e70d}", tr("Trigonometry")),
+                            &[
+                                "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+                            ][..],
+                        ),
+                        (
+                            format!("\u{f894}  {}  \u{e70d}", tr("Inequalities")),
+                            &["<", "≤", ">", "≥"][..],
+                        ),
+                        (
+                            format!("\u{f893}  {}", tr("Function")),
+                            &["abs", "floor", "ceil", "exp", "ln", "sqrt"][..],
+                        ),
+                    ] {
+                        ui.menu_button(title, |ui| {
+                            for &op in ops {
+                                if ui.button(op).clicked() {
+                                    next = Some(op);
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                    }
+                });
+            },
+        );
+        let mut keys = [
+            "2nd", "π", "e", "C", "⌫", "x²", "1/x", "|x|", "x", "y", "√x", "(", ")", "=", "÷",
+            "xʸ", "7", "8", "9", "×", "10ˣ", "4", "5", "6", "−", "log", "1", "2", "3", "+", "ln",
+            "±", "0", ".", "Enter",
+        ];
+        if self.second {
+            for (i, k) in [
+                (5, "x³"),
+                (10, "∛x"),
+                (15, "ʸ√x"),
+                (20, "2ˣ"),
+                (25, "logᵧ"),
+                (30, "eˣ"),
+            ] {
+                keys[i] = k;
+            }
+        }
+        for (i, key) in keys.into_iter().enumerate() {
+            use crate::Tone;
+            let tone = if i == 34 {
+                Tone::Accent
+            } else if key == "." || key.parse::<u8>().is_ok() {
+                Tone::Number
+            } else {
+                Tone::Fill
+            };
+            let face = if i == 34 {
+                crate::glyph("\u{e751}", key, 16.)
+            } else {
+                super::scientific::key_face(key, tone)
+            };
+            if crate::control(
+                ui,
+                crate::modes::grid_cell(keypad, i, 5, 7, 2.),
+                face,
+                tone,
+                palette,
+            ) {
+                next = Some(key);
+            }
+        }
+        if let Some(key) = next {
+            let eq = &mut self.equations[self.active];
+            match key {
+                "2nd" => self.second = !self.second,
+                "C" => eq.clear(),
+                "⌫" => {
+                    eq.pop();
+                }
+                "Enter" => self.editing = false,
+                _ if key.len() > 1
+                    && key.is_ascii()
+                    && !matches!(key, "1/x" | "log" | "ln" | "|x|")
+                    && eq.len() < 512 =>
+                {
+                    eq.push_str(key);
+                    eq.push('(');
+                }
+                _ if eq.len() < 512 => eq.push_str(match key {
+                    "x²" => "²",
+                    "x³" => "³",
+                    "√x" => "sqrt(",
+                    "∛x" => "cbrt(",
+                    "1/x" => "1/(",
+                    "|x|" => "abs(",
+                    "xʸ" => "^",
+                    "ʸ√x" => "root(",
+                    "10ˣ" => "10^(",
+                    "2ˣ" => "2^(",
+                    "eˣ" => "exp(",
+                    "logᵧ" => "logbase(",
+                    "±" => "-",
+                    "log" => "log(",
+                    "ln" => "ln(",
+                    _ => key,
+                }),
+                _ => {}
+            }
+        }
+
         ui.scope_builder(egui::UiBuilder::new().max_rect(entry), |ui| {
             let mut remove = None;
             egui::ScrollArea::vertical()
@@ -65,17 +295,39 @@ impl Graph {
                 .show(ui, |ui| {
                     for (i, equation) in self.equations.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("●").color(color(i)));
-                            ui.add(
+                            let badge = ui.add_sized(
+                                [42., 44.],
+                                egui::Button::new(
+                                    RichText::new("\u{f893}").font(crate::icon_font(19.)),
+                                )
+                                .fill(if equation.is_empty() {
+                                    palette.muted
+                                } else {
+                                    color(i)
+                                }),
+                            );
+                            if badge.clicked() {
+                                self.active = i;
+                            }
+                            let field = ui.add_sized(
+                                [entry.width() - 75., 44.],
                                 egui::TextEdit::singleline(equation)
+                                    .vertical_align(egui::Align::Center)
                                     .hint_text(tr("Enter an expression"))
                                     .desired_width(entry.width() - 62.0)
                                     .char_limit(512),
                             );
-                            if ui
-                                .small_button("×")
-                                .on_hover_text(tr("Remove expression"))
-                                .clicked()
+                            if field.has_focus() || field.clicked() {
+                                self.active = i;
+                            }
+                            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                self.editing = false;
+                            }
+                            if !equation.is_empty()
+                                && ui
+                                    .small_button("×")
+                                    .on_hover_text(tr("Remove expression"))
+                                    .clicked()
                             {
                                 remove = Some(i);
                             }
@@ -88,14 +340,20 @@ impl Graph {
                             );
                         }
                     }
-                    if self.equations.len() < 8 && ui.button(tr("+ Add expression")).clicked() {
+                    if self.equations.len() < 8
+                        && self.equations.iter().all(|s| !s.is_empty())
+                        && ui.button(tr("+ Add expression")).clicked()
+                    {
                         self.equations.push(String::new());
+                        self.active = self.equations.len() - 1;
                     }
                 });
             if let Some(index) = remove {
                 self.equations.remove(index);
+                self.active = 0;
                 if self.equations.is_empty() {
                     self.equations.push(String::new());
+                    self.active = self.equations.len() - 1;
                 }
             }
         });
@@ -149,7 +407,7 @@ impl Graph {
                     ],
                     Stroke::new(1.0_f32, palette.border),
                 );
-                if x.abs() > step * 0.01 {
+                if self.trace && x.abs() > step * 0.01 {
                     painter.text(
                         Pos2::new(
                             p.x + 2.0,
@@ -175,7 +433,7 @@ impl Graph {
                     ],
                     Stroke::new(1.0_f32, palette.border),
                 );
-                if y.abs() > step * 0.01 {
+                if self.trace && y.abs() > step * 0.01 {
                     painter.text(
                         Pos2::new(
                             p.x.clamp(bounds.left(), bounds.right() - 30.0) + 2.0,
@@ -204,6 +462,25 @@ impl Graph {
             ],
             Stroke::new(1.0_f32, palette.muted),
         );
+        for (p, t) in [
+            (origin + Vec2::new(-11., 9.), "0"),
+            (Pos2::new(bounds.right() - 8., origin.y + 12.), "x"),
+            (Pos2::new(origin.x - 12., bounds.top() + 8.), "y"),
+        ] {
+            painter.text(p, Align2::CENTER_CENTER, t, font(12.), Color32::BLACK);
+        }
+        for d in [-1., 1.] {
+            let p = Pos2::new(bounds.right() - 2., origin.y);
+            painter.line_segment(
+                [p, p + Vec2::new(-6., 6. * d)],
+                Stroke::new(1_f32, Color32::BLACK),
+            );
+            let p = Pos2::new(origin.x, bounds.top() + 2.);
+            painter.line_segment(
+                [p, p + Vec2::new(6. * d, 6.)],
+                Stroke::new(1_f32, Color32::BLACK),
+            );
+        }
         let samples = bounds.width().clamp(180.0, 900.0) as usize;
         let pointer = ui.input(|i| i.pointer.hover_pos());
         for (i, text) in self.equations.iter().enumerate() {

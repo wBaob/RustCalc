@@ -87,6 +87,7 @@ pub(crate) struct Programmer {
     equation: String,
     error: Option<&'static str>,
     memory: Option<u64>,
+    stack: Vec<Option<(u64, Op)>>,
     bits: bool,
     shift: Op,
 }
@@ -104,6 +105,7 @@ impl Default for Programmer {
             equation: String::new(),
             error: None,
             memory: None,
+            stack: Vec::new(),
             bits: false,
             shift: Op::Rsh,
         }
@@ -121,7 +123,7 @@ impl Programmer {
             .error
             .map(str::to_owned)
             .unwrap_or_else(|| self.value_in(self.radix));
-        let size = (w / (display.chars().count().max(1) as f32 * 0.53)).clamp(13.0, 35.0);
+        let size = (w / (display.chars().count().max(1) as f32 * 0.53)).clamp(13.0, 26.0);
         label(
             ui,
             rect(x + 4.0, y, w - 13.0, 21.0),
@@ -132,7 +134,7 @@ impl Programmer {
         );
         label(
             ui,
-            rect(x + 4.0, y + 20.0, w - 13.0, 42.0),
+            rect(x + 4.0, y + 11.0, w - 13.0, 38.0),
             &display,
             semibold(size),
             palette.ink,
@@ -142,25 +144,25 @@ impl Programmer {
             .into_iter()
             .enumerate()
         {
-            let row = y + 63.0 + 22.0 * i as f32;
+            let row = y + 56.0 + 23.0 * i as f32;
             if control(
                 ui,
-                rect(x + 2.0, row, 42.0, 21.0),
+                rect(x + 1.0, row, 42.0, 21.0),
                 caption(name, name, 12.0),
-                if base == self.radix {
-                    Tone::Number
-                } else {
-                    Tone::Clear
-                },
+                Tone::Clear,
                 palette,
             ) {
                 self.radix = base;
+            }
+            if self.radix == base {
+                ui.painter()
+                    .rect_filled(rect(x, row + 4., 3., 13.), 2., palette.accent);
             }
             let text = self.value_in(base);
             let size = ((w - 53.0) / (text.chars().count().max(1) as f32 * 0.54)).clamp(7.0, 13.0);
             label(
                 ui,
-                rect(x + 48.0, row, w - 52.0, 21.0),
+                rect(x + 55.0, row, w - 52.0, 21.0),
                 &text,
                 font(size),
                 palette.ink,
@@ -168,10 +170,12 @@ impl Programmer {
             );
         }
         ui.scope_builder(
-            egui::UiBuilder::new().max_rect(rect(x + 3.0, y + 154.0, w - 6.0, 27.0)),
+            egui::UiBuilder::new().max_rect(rect(x + 3.0, y + 191.0, w - 6.0, 27.0)),
             |ui| {
+                ui.style_mut().override_font_id = Some(font(12.));
+                ui.spacing_mut().button_padding = Vec2::new(8., 6.);
                 ui.horizontal(|ui| {
-                    ui.menu_button(tr("Bitwise"), |ui| {
+                    ui.menu_button(format!("\u{f895}   {}   \u{e70d}", tr("Bitwise")), |ui| {
                         for op in [Op::And, Op::Or, Op::Xor, Op::Nand, Op::Nor] {
                             if ui.button(op.name()).clicked() {
                                 self.choose(op);
@@ -183,7 +187,7 @@ impl Programmer {
                             ui.close_menu();
                         }
                     });
-                    ui.menu_button(tr("Bit shift"), |ui| {
+                    ui.menu_button(format!("\u{e301}   {}   \u{e70d}", tr("Bit shift")), |ui| {
                         for (name, op) in [
                             ("Arithmetic shift", Op::Rsh),
                             ("Logical shift", Op::LogicalRsh),
@@ -203,43 +207,65 @@ impl Programmer {
             16 => "WORD",
             _ => "BYTE",
         };
-        for (i, (title, name)) in [
-            (if self.bits { "Keypad" } else { "Bits" }, "Change keypad"),
-            (word, "Word size"),
-            ("MS", "Store"),
-            ("MR", "Recall"),
-            ("MC", "Clear memory"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let cell = w / 5.0;
+        let cell = w / 6.;
+        for i in 0..5 {
+            let b = rect(
+                x + cell * [0., 1., 2., 4., 5.][i],
+                y + 148.,
+                cell * if i == 2 { 2. } else { 1. },
+                29.,
+            );
+            let face = match i {
+                0 => glyph("\u{e75f}", "Keypad", 16.),
+                1 => glyph("\u{e80a}", "Bits", 16.),
+                2 => caption(word, "Word size", 12.),
+                3 => caption("MS", "Store", 12.),
+                _ => glyph("\u{e61d}", "Memory", 16.),
+            };
+            if i == usize::from(self.bits) {
+                ui.painter().rect_filled(
+                    rect(b.center().x - 8., b.bottom() - 6., 16., 3.),
+                    2.,
+                    palette.accent,
+                );
+            }
             if control(
                 ui,
-                rect(x + i as f32 * cell, y + 182.0, cell, 26.0),
-                caption(title, name, 12.0),
-                Tone::Clear,
+                b,
+                face,
+                if i == 4 && self.memory.is_none() {
+                    Tone::Disabled
+                } else {
+                    Tone::Clear
+                },
                 palette,
             ) {
                 match i {
-                    0 => self.bits = !self.bits,
-                    1 => self.set_width(match self.width {
-                        64 => 32,
-                        32 => 16,
-                        16 => 8,
-                        _ => 64,
-                    }),
-                    2 => self.memory = Some(self.value),
-                    3 => {
-                        if let Some(n) = self.memory {
-                            self.set_value(n);
+                    0 => self.bits = false,
+                    1 => self.bits = true,
+                    2 => self.set_width(if self.width == 8 { 64 } else { self.width / 2 }),
+                    3 => self.memory = Some(self.value),
+                    _ => {
+                        if let Some(v) = self.memory {
+                            self.set_value(v)
                         }
                     }
-                    _ => self.memory = None,
                 }
             }
+            if i == 4
+                && ui
+                    .interact(b, ui.id().with("memory-clear"), egui::Sense::hover())
+                    .secondary_clicked()
+            {
+                self.memory = None;
+            }
         }
-        let keypad = Rect::from_min_max(Pos2::new(x, y + 213.0), bounds.max - Vec2::new(0.0, 4.0));
+        ui.painter().hline(
+            bounds.x_range(),
+            y + 178.,
+            egui::Stroke::new(1_f32, palette.border),
+        );
+        let keypad = Rect::from_min_max(Pos2::new(x, y + 219.0), bounds.max - Vec2::new(0.0, 4.0));
         if self.bits {
             let count = self.width as usize;
             for i in 0..count {
@@ -260,8 +286,8 @@ impl Programmer {
             }
         } else {
             let keys = [
-                "A", "«", "»", "C", "⌫", "B", "NOT", "AND", "%", "÷", "C₁", "7", "8", "9", "×",
-                "D", "4", "5", "6", "−", "E", "1", "2", "3", "+", "F", "±", "0", "CE", "=",
+                "A", "«", "»", "C", "⌫", "B", "(", ")", "%", "÷", "C₁", "7", "8", "9", "×", "D",
+                "4", "5", "6", "−", "E", "1", "2", "3", "+", "F", "±", "0", ".", "=",
             ];
             for (i, text) in keys.into_iter().enumerate() {
                 let digit = if text == "C₁" {
@@ -271,7 +297,7 @@ impl Programmer {
                 } else {
                     None
                 };
-                let tone = if digit.is_some_and(|ch| !ch.is_digit(self.radix)) {
+                let tone = if text == "." || digit.is_some_and(|ch| !ch.is_digit(self.radix)) {
                     Tone::Disabled
                 } else if text == "=" {
                     Tone::Accent
@@ -280,7 +306,20 @@ impl Programmer {
                 } else {
                     Tone::Fill
                 };
+                if matches!(tone, Tone::Disabled) {
+                    ui.painter()
+                        .rect_filled(grid_cell(keypad, i, 5, 6, 2.), 4., palette.layered);
+                }
                 let face = match text {
+                    "«" => glyph("\u{f88e}", text, 14.),
+                    "»" => glyph("\u{f88f}", text, 14.),
+                    "±" => glyph("\u{f898}", text, 14.),
+                    "÷" => glyph("\u{e94a}", text, 14.),
+                    "×" => glyph("\u{e947}", text, 14.),
+                    "−" => glyph("\u{e949}", text, 14.),
+                    "+" => glyph("\u{e948}", text, 14.),
+                    "=" => glyph("\u{e94e}", text, 14.),
+                    _ if digit.is_some_and(|c| c.is_ascii_digit()) => caption(text, text, 18.),
                     "⌫" => glyph("\u{e94f}", "Backspace", 14.0),
                     "C₁" => caption("C", "Hexadecimal C", 14.0),
                     _ => caption(text, text, 14.0),
@@ -313,7 +352,7 @@ impl Programmer {
                     key: Key::Enter,
                     pressed: true,
                     ..
-                } => self.equals(),
+                } => self.command("="),
                 egui::Event::Key {
                     key: Key::Backspace,
                     pressed: true,
@@ -441,12 +480,37 @@ impl Programmer {
 
     fn command(&mut self, key: &str) {
         match key {
-            "=" => self.equals(),
+            "(" => {
+                self.stack.push(self.pending.take());
+                self.value = 0;
+                self.waiting = false;
+                self.replace = true;
+                self.repeat = None;
+                self.equation.push('(');
+            }
+            ")" => {
+                if let Some(pending) = self.stack.pop() {
+                    if self.pending.is_some() {
+                        self.equals();
+                    }
+                    self.pending = pending;
+                    self.waiting = false;
+                    self.replace = true;
+                    self.repeat = None;
+                }
+            }
+            "=" => {
+                while !self.stack.is_empty() {
+                    self.command(")");
+                }
+                self.equals();
+            }
             "CE" => {
                 self.set_value(0);
                 self.replace = false;
             }
             "C" => {
+                self.stack.clear();
                 self.set_value(0);
                 self.pending = None;
                 self.repeat = None;

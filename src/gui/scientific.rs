@@ -19,24 +19,47 @@ pub(crate) struct Scientific {
 impl Scientific {
     pub(crate) fn show(&mut self, ui: &mut Ui, palette: Palette) {
         let bounds = ui.max_rect();
-        let left = bounds.left() + 5.0;
-        let width = bounds.width() - 10.0;
-        let top = bounds.top() + 1.0;
-        let response = ui.put(
-            rect(left, top, width, 28.0),
-            egui::TextEdit::singleline(&mut self.expression)
-                .hint_text(tr("Enter an expression"))
-                .font(font(14.0))
-                .desired_width(f32::INFINITY)
-                .char_limit(512),
-        );
-        if response.changed() {
-            self.result = None;
+        let left = bounds.left();
+        let width = bounds.width();
+        let top = bounds.top();
+        for event in ui.input(|i| i.events.clone()) {
+            match event {
+                egui::Event::Text(t) if !ui.input(|i| i.modifiers.alt) => match t.as_str() {
+                    "*" => self.command("×"),
+                    "/" => self.command("÷"),
+                    "=" => self.calculate(),
+                    _ => self.command(&t),
+                },
+                egui::Event::Key {
+                    key, pressed: true, ..
+                } => match key {
+                    Key::Enter => self.calculate(),
+                    Key::Escape | Key::Delete => self.command("C"),
+                    Key::Backspace => self.command("⌫"),
+                    _ => {}
+                },
+                egui::Event::Paste(t) => {
+                    self.expression = t.chars().take(512).collect();
+                    self.result = None;
+                }
+                egui::Event::Copy => ui.ctx().copy_text(
+                    self.current_value()
+                        .map(format_value)
+                        .unwrap_or_else(|| self.expression.clone()),
+                ),
+                _ => {}
+            }
         }
-        if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-            self.calculate();
+        if self.result.is_some() {
+            label(
+                ui,
+                rect(left, top - 6., width - 9., 20.),
+                &format!("{} =", self.expression),
+                font(14.),
+                palette.secondary,
+                Align2::RIGHT_CENTER,
+            );
         }
-
         let display = match self.result {
             Some(Ok(v)) if self.fixed => format!("{v:.12e}"),
             Some(Ok(v)) => crate::decimal(&format_value(v)),
@@ -44,22 +67,19 @@ impl Scientific {
             None if self.expression.is_empty() => "0".into(),
             None => crate::decimal(&self.expression),
         };
-        let size = (width / (display.chars().count().max(1) as f32 * 0.58)).clamp(16.0, 36.0);
+        let size = (width / (display.chars().count().max(1) as f32 * 0.58)).clamp(14.0, 26.0);
         label(
             ui,
-            rect(left, top + 28.0, width, 45.0),
+            rect(left, top + 16.0, width - 9., 42.0),
             &display,
             semibold(size),
             palette.ink,
             Align2::RIGHT_CENTER,
         );
-        for (i, title) in [self.angle.title(), "F-E", "History"]
-            .into_iter()
-            .enumerate()
-        {
+        for (i, title) in [self.angle.title(), "F-E"].into_iter().enumerate() {
             if control(
                 ui,
-                rect(left + 58.0 * i as f32, top + 75.0, 58.0, 26.0),
+                rect(left + 52.0 * i as f32, top + 68.0, 52.0, 26.0),
                 caption(title, title, 12.0),
                 Tone::Clear,
                 palette,
@@ -79,7 +99,7 @@ impl Scientific {
                 ui,
                 rect(
                     left + i as f32 * memory_width,
-                    top + 102.0,
+                    top + 99.0,
                     memory_width,
                     27.0,
                 ),
@@ -95,27 +115,32 @@ impl Scientific {
             }
         }
         ui.scope_builder(
-            egui::UiBuilder::new().max_rect(rect(left, top + 134.0, width, 29.0)),
+            egui::UiBuilder::new().max_rect(rect(left, top + 148.0, width, 29.0)),
             |ui| {
+                ui.style_mut().override_font_id = Some(font(12.));
+                ui.spacing_mut().button_padding = Vec2::new(9., 6.);
                 ui.horizontal(|ui| {
-                    ui.menu_button(tr("Trigonometry"), |ui| {
-                        egui::ScrollArea::vertical()
-                            .max_height(200.0)
-                            .show(ui, |ui| {
-                                for op in [
-                                    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh",
-                                    "tanh", "asinh", "acosh", "atanh", "sec", "csc", "cot", "asec",
-                                    "acsc", "acot", "sech", "csch", "coth", "asech", "acsch",
-                                    "acoth",
-                                ] {
-                                    if ui.button(op).clicked() {
-                                        self.unary(op);
-                                        ui.close_menu();
+                    ui.menu_button(
+                        format!("\u{f892}   {}   \u{e70d}", tr("Trigonometry")),
+                        |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(200.0)
+                                .show(ui, |ui| {
+                                    for op in [
+                                        "sin", "cos", "tan", "asin", "acos", "atan", "sinh",
+                                        "cosh", "tanh", "asinh", "acosh", "atanh", "sec", "csc",
+                                        "cot", "asec", "acsc", "acot", "sech", "csch", "coth",
+                                        "asech", "acsch", "acoth",
+                                    ] {
+                                        if ui.button(op).clicked() {
+                                            self.unary(op);
+                                            ui.close_menu();
+                                        }
                                     }
-                                }
-                            });
-                    });
-                    ui.menu_button(tr("Function"), |ui| {
+                                });
+                        },
+                    );
+                    ui.menu_button(format!("\u{f893}   {}   \u{e70d}", tr("Function")), |ui| {
                         for (name, op) in [
                             ("Absolute value", "abs"),
                             ("Floor", "floor"),
@@ -132,6 +157,11 @@ impl Scientific {
                 });
             },
         );
+        ui.painter().hline(
+            bounds.x_range(),
+            top + 135.,
+            egui::Stroke::new(1_f32, palette.border),
+        );
         let keys = if self.secondary {
             [
                 "2nd", "π", "e", "C", "⌫", "x³", "∛x", "|x|", "exp", "mod", "ʸ√x", "(", ")", "n!",
@@ -146,7 +176,7 @@ impl Scientific {
             ]
         };
         let keypad = Rect::from_min_max(
-            Pos2::new(bounds.left(), top + 166.0),
+            Pos2::new(bounds.left(), top + 176.0),
             bounds.max - Vec2::new(0.0, 4.0),
         );
         let show_keys = self.panel.is_none();
@@ -158,30 +188,7 @@ impl Scientific {
             } else {
                 Tone::Fill
             };
-            let face = match text {
-                "⌫" => glyph("\u{e94f}", "Backspace", 16.0),
-                "π" => glyph("\u{f7cf}", text, 16.0),
-                "x²" => glyph("\u{f7c8}", text, 16.0),
-                "√x" => glyph("\u{f899}", text, 16.0),
-                "xʸ" => glyph("\u{f7ca}", text, 16.0),
-                "10ˣ" => glyph("\u{f7cc}", text, 16.0),
-                "x³" => glyph("\u{f7cb}", text, 16.0),
-                "∛x" => glyph("\u{f881}", text, 16.0),
-                "ʸ√x" => glyph("\u{f7cd}", text, 16.0),
-                "2ˣ" => glyph("\u{f882}", text, 16.0),
-                "logᵧ" => glyph("\u{f883}", text, 16.0),
-                "eˣ" => glyph("\u{f7ce}", text, 16.0),
-                "1/x" => glyph("\u{f7c9}", text, 16.0),
-                "|x|" => glyph("\u{f884}", text, 16.0),
-                "n!" => glyph("\u{f887}", text, 16.0),
-                "÷" => glyph("\u{e94a}", text, 16.0),
-                "×" => glyph("\u{e947}", text, 16.0),
-                "−" => glyph("\u{e949}", text, 16.0),
-                "+" => glyph("\u{e948}", text, 16.0),
-                "=" => glyph("\u{e94e}", text, 16.0),
-                "±" => glyph("\u{f898}", text, 16.0),
-                _ => caption(text, text, 14.0),
-            };
+            let face = key_face(text, tone);
             if control(ui, grid_cell(keypad, i, 5, 7, 2.0), face, tone, palette) {
                 self.command(text);
             }
@@ -396,11 +403,40 @@ impl Scientific {
         }
     }
 
-    fn toggle_panel(&mut self, memory: bool) {
+    pub(crate) fn toggle_panel(&mut self, memory: bool) {
         self.panel = if self.panel == Some(memory) {
             None
         } else {
             Some(memory)
         };
+    }
+}
+
+pub(super) fn key_face(text: &str, tone: Tone) -> crate::Face<'_> {
+    match text {
+        "2nd" => glyph("\u{f897}", text, 14.),
+        _ if matches!(tone, Tone::Number) => caption(text, text, 18.),
+        "⌫" => glyph("\u{e94f}", "Backspace", 14.0),
+        "π" => glyph("\u{f7cf}", text, 14.0),
+        "x²" => glyph("\u{f7c8}", text, 14.0),
+        "√x" => glyph("\u{f899}", text, 14.0),
+        "xʸ" => glyph("\u{f7ca}", text, 14.0),
+        "10ˣ" => glyph("\u{f7cc}", text, 14.0),
+        "x³" => glyph("\u{f7cb}", text, 14.0),
+        "∛x" => glyph("\u{f881}", text, 14.0),
+        "ʸ√x" => glyph("\u{f7cd}", text, 14.0),
+        "2ˣ" => glyph("\u{f882}", text, 14.0),
+        "logᵧ" => glyph("\u{f883}", text, 14.0),
+        "eˣ" => glyph("\u{f7ce}", text, 14.0),
+        "1/x" => glyph("\u{f7c9}", text, 14.0),
+        "|x|" => glyph("\u{f884}", text, 14.0),
+        "n!" => glyph("\u{f887}", text, 14.0),
+        "÷" => glyph("\u{e94a}", text, 14.0),
+        "×" => glyph("\u{e947}", text, 14.0),
+        "−" => glyph("\u{e949}", text, 14.0),
+        "+" => glyph("\u{e948}", text, 14.0),
+        "=" => glyph("\u{e94e}", text, 14.0),
+        "±" => glyph("\u{f898}", text, 14.0),
+        _ => caption(text, text, 14.0),
     }
 }

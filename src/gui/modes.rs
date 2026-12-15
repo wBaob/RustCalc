@@ -20,6 +20,9 @@ pub struct Modes {
 }
 
 impl Modes {
+    pub fn toggle_history(&mut self) {
+        self.scientific.toggle_panel(false);
+    }
     pub fn show(&mut self, page: Page, ui: &mut Ui, palette: Palette) {
         match page {
             Page::Scientific => self.scientific.show(ui, palette),
@@ -122,17 +125,17 @@ impl Converter {
 
     fn default_units(self) -> (usize, usize) {
         let pair = match self {
-            Self::Volume => ("Liters", "Gallons (US)"),
-            Self::Length => ("Centimeters", "Inches"),
-            Self::Weight => ("Kilograms", "Pounds"),
+            Self::Volume => ("Teaspoons (US)", "Milliliters"),
+            Self::Length => ("Inches", "Centimeters"),
+            Self::Weight => ("Pounds", "Kilograms"),
             Self::Temperature => ("Fahrenheit", "Celsius"),
-            Self::Energy => ("Joules", "Calories"),
-            Self::Area => ("Square meters", "Square feet"),
+            Self::Energy => ("Joules", "Food calories"),
+            Self::Area => ("Square feet", "Square meters"),
             Self::Speed => ("Miles per hour", "Kilometers per hour"),
             Self::Time => ("Hours", "Minutes"),
             Self::Power => ("Kilowatts", "Horsepower"),
             Self::Data => ("Gigabytes", "Megabytes"),
-            Self::Pressure => ("Atmospheres", "Kilopascals"),
+            Self::Pressure => ("Atmospheres", "Bars"),
             Self::Angle => ("Degrees", "Radians"),
             Self::Currency => return (0, 1),
         };
@@ -175,6 +178,8 @@ struct Conversion {
     input: String,
     source: usize,
     target: usize,
+    reverse: bool,
+    replace: bool,
     currency: CurrencyData,
 }
 
@@ -186,6 +191,8 @@ impl Default for Conversion {
             input: "0".into(),
             source,
             target,
+            reverse: false,
+            replace: false,
             currency: CurrencyData::default(),
         }
     }
@@ -195,6 +202,8 @@ impl Conversion {
     fn show(&mut self, kind: Converter, ui: &mut Ui, palette: Palette) {
         if self.kind != kind {
             self.kind = kind;
+            self.reverse = false;
+            self.replace = false;
             self.input = "0".into();
             (self.source, self.target) = kind.default_units();
         }
@@ -231,56 +240,150 @@ impl Conversion {
             }
         }
 
-        let left = bounds.left() + 9.0;
-        let top = bounds.top() + 7.0;
-        let amount = self.input.parse().unwrap_or(0.0);
-        let names: Vec<&str> = if kind == Converter::Currency {
+        let left = bounds.left() + 12.;
+        let top = bounds.top();
+        let money = kind == Converter::Currency;
+        let names: Vec<_> = if money {
             self.currency
                 .rows
                 .iter()
-                .map(|row| row.quote.as_str())
+                .map(|r| r.quote.as_str())
                 .collect()
         } else {
             kind.units().iter().map(|u| u.name).collect()
         };
-        label(
-            ui,
-            rect(left, top, bounds.width() - 20.0, 52.0),
-            &crate::decimal(&self.input),
-            semibold(38.0),
-            palette.ink,
-            Align2::LEFT_CENTER,
-        );
-        combo(
-            ui,
-            rect(left, top + 55.0, bounds.width() - 22.0, 27.0),
-            "from",
-            &mut self.source,
-            &names,
-        );
-        let result = if kind == Converter::Currency {
-            self.currency.convert(amount, self.source, self.target)
+        for i in 0..2 {
+            combo(
+                ui,
+                rect(
+                    left - 5.,
+                    top + 59. + 88. * i as f32,
+                    bounds.width() - 20.,
+                    29.,
+                ),
+                if i == 0 { "from" } else { "to" },
+                if i == 0 {
+                    &mut self.source
+                } else {
+                    &mut self.target
+                },
+                &names,
+            );
+        }
+        let (a, b) = if self.reverse {
+            (self.target, self.source)
         } else {
-            let units = kind.units();
-            Some(units[self.source].convert(amount, units[self.target]))
+            (self.source, self.target)
         };
-        let shown = result.map(format_value).unwrap_or_else(|| "—".into());
-        label(
-            ui,
-            rect(left, top + 83.0, bounds.width() - 20.0, 52.0),
-            &crate::decimal(&shown),
-            semibold(38.0),
-            palette.ink,
-            Align2::LEFT_CENTER,
+        let amount = self.input.parse().unwrap_or(0.);
+        let result = if money {
+            self.currency.convert(amount, a, b)
+        } else {
+            Some(kind.units()[a].convert(amount, kind.units()[b]))
+        };
+        let shown = result.map(compact).unwrap_or_else(|| "—".into());
+        for i in 0..2 {
+            let active = (i == 1) == self.reverse;
+            let value = crate::decimal(if active { &self.input } else { &shown });
+            let y = top + 88. * i as f32;
+            let offset = if money { 27. } else { 0. };
+            if money {
+                let code = names
+                    .get(if i == 0 { self.source } else { self.target })
+                    .copied()
+                    .unwrap_or("");
+                let symbol = match code {
+                    "USD" => "$",
+                    "KZT" => "₸",
+                    "EUR" => "€",
+                    "RUB" => "₽",
+                    "GBP" => "£",
+                    "JPY" => "¥",
+                    _ => code,
+                };
+                label(
+                    ui,
+                    rect(left, y + 4., 27., 52.),
+                    symbol,
+                    font(if symbol.len() > 2 && symbol.is_ascii() {
+                        11.
+                    } else {
+                        20.
+                    }),
+                    palette.ink,
+                    Align2::LEFT_CENTER,
+                );
+            }
+            let r = rect(left + offset, y - 2., bounds.width() - 22. - offset, 52.);
+            let size = (r.width() / (value.chars().count().max(1) as f32 * 0.56)).clamp(14., 40.);
+            label(
+                ui,
+                r,
+                &value,
+                if active {
+                    semibold(size)
+                } else {
+                    egui::FontId::new(size, egui::FontFamily::Name("Light".into()))
+                },
+                palette.ink,
+                Align2::LEFT_CENTER,
+            );
+            if !active
+                && ui
+                    .interact(r, ui.id().with(("amount", i)), egui::Sense::click())
+                    .clicked()
+            {
+                if let Some(v) = result {
+                    self.input = v.to_string();
+                    self.reverse = !self.reverse;
+                    self.replace = true;
+                }
+            }
+        }
+        let signed = matches!(
+            kind,
+            Converter::Temperature | Converter::Angle | Converter::Power
         );
-        combo(
-            ui,
-            rect(left, top + 136.0, bounds.width() - 22.0, 27.0),
-            "to",
-            &mut self.target,
-            &names,
-        );
-
+        if signed {
+            let extra: &[(&str, &str)] = match kind {
+                Converter::Temperature => &[("Kelvin", "K")],
+                Converter::Power => &[
+                    ("BTUs/minute", "BTU/min"),
+                    ("Foot-pounds/minute", "ft•lb/min"),
+                    ("Watts", "W"),
+                ],
+                _ => &[("Gradians", "grad")],
+            };
+            label(
+                ui,
+                rect(left, top + 171., 270., 18.),
+                if crate::russian() {
+                    "Примерно равно"
+                } else {
+                    "About equal to"
+                },
+                font(12.),
+                palette.secondary,
+                Align2::LEFT_CENTER,
+            );
+            for (i, (name, unit)) in extra.iter().enumerate() {
+                if let Some(u) = kind.units().iter().find(|u| u.name == *name) {
+                    let n = kind.units()[a].convert(amount, *u);
+                    let txt = format!(
+                        "{} {unit}",
+                        crate::decimal(&rounded(n, if n.abs() < 100. { 3 } else { 4 }))
+                    );
+                    label(
+                        ui,
+                        rect(left + 98. * i as f32, top + 188., 98., 22.),
+                        &txt,
+                        font(14.),
+                        palette.ink,
+                        Align2::LEFT_CENTER,
+                    );
+                }
+            }
+        }
         if kind == Converter::Currency {
             let message = if self.currency.loading.is_some() {
                 "Updating rates…".to_owned()
@@ -292,33 +395,55 @@ impl Conversion {
                     .map(|date| format!("{} {date}", tr("Rates as of")))
                     .unwrap_or_default()
             };
+            if let Some(rate) = self.currency.convert(1., a, b) {
+                let rate = format!(
+                    "1 {} = {} {}",
+                    names[a],
+                    crate::decimal(&compact(rate)),
+                    names[b]
+                );
+                label(
+                    ui,
+                    rect(left, top + 171., 280., 17.),
+                    &rate,
+                    font(12.),
+                    palette.secondary,
+                    Align2::LEFT_CENTER,
+                );
+            }
             label(
                 ui,
-                rect(left, top + 163.0, bounds.width() - 81.0, 24.0),
+                rect(left, top + 187., 280., 17.),
                 &message,
-                font(11.0),
+                font(12.),
                 palette.secondary,
                 Align2::LEFT_CENTER,
             );
-            if control(
+            let update = rect(left, top + 205., 190., 21.);
+            label(
                 ui,
-                rect(bounds.right() - 74.0, top + 163.0, 64.0, 25.0),
-                caption("Update", "Update rates", 12.0),
-                Tone::Clear,
-                palette,
-            ) {
+                update,
+                tr("Update rates"),
+                font(14.),
+                palette.accent,
+                Align2::LEFT_CENTER,
+            );
+            if ui
+                .interact(update, ui.id().with("refresh"), egui::Sense::click())
+                .clicked()
+            {
                 self.currency.refresh(ui.ctx());
             }
         }
 
         let keypad_bounds = Rect::from_min_max(
-            egui::pos2(bounds.left(), top + 192.0),
+            egui::pos2(bounds.left(), top + if money { 228. } else { 221. }),
             bounds.max - Vec2::new(0.0, 4.0),
         );
         let buttons = [
+            ("", ""),
             ("CE", "Clear entry"),
             ("⌫", "Backspace"),
-            ("±", "Change sign"),
             ("7", "7"),
             ("8", "8"),
             ("9", "9"),
@@ -328,21 +453,22 @@ impl Conversion {
             ("1", "1"),
             ("2", "2"),
             ("3", "3"),
+            ("±", "Change sign"),
             ("0", "0"),
             (".", "Decimal separator"),
-            ("⇄", "Swap units"),
         ];
         for (index, (text, name)) in buttons.into_iter().enumerate() {
-            let face = if text == "⌫" {
+            if index == 0 || (index == 12 && !signed) {
+                continue;
+            }
+            let face = if text == "±" {
+                super::glyph("\u{f898}", name, 16.)
+            } else if text == "⌫" {
                 super::glyph("\u{e94f}", name, 16.0)
             } else {
-                caption(text, name, 16.0)
+                caption(text, name, if index < 3 { 14. } else { 18. })
             };
-            let tone = if index < 3 || index == 14 {
-                Tone::Fill
-            } else {
-                Tone::Number
-            };
+            let tone = if index < 3 { Tone::Fill } else { Tone::Number };
             if control(
                 ui,
                 grid_cell(keypad_bounds, index, 3, 5, 2.0),
@@ -350,12 +476,7 @@ impl Conversion {
                 tone,
                 palette,
             ) {
-                if index == 14 {
-                    std::mem::swap(&mut self.source, &mut self.target);
-                    if let Some(value) = result {
-                        self.input = format_value(value);
-                    }
-                } else {
+                {
                     self.edit(if name == "Backspace" { name } else { text });
                 }
             }
@@ -363,6 +484,10 @@ impl Conversion {
     }
 
     fn edit(&mut self, edit: &str) {
+        if self.replace {
+            self.input = "0".into();
+            self.replace = false;
+        }
         match edit {
             "CE" => self.input = "0".into(),
             "Backspace" => {
@@ -390,14 +515,46 @@ impl Conversion {
     }
 }
 
+fn rounded(n: f64, digits: i32) -> String {
+    if n == 0. {
+        return "0".into();
+    }
+    let places = digits - 1 - n.abs().log10().floor() as i32;
+    if !(-12..=14).contains(&places) {
+        return format!("{n:.5e}");
+    }
+    let scale = 10f64.powi(places);
+    ((n * scale).round() / scale).to_string()
+}
+fn compact(n: f64) -> String {
+    if (0.000001..1.).contains(&n.abs()) {
+        ((n * 1e6).round() / 1e6).to_string()
+    } else {
+        rounded(n, 6)
+    }
+}
+fn unit_name(n: &str) -> &str {
+    match (crate::russian(), n) {
+        (false, "USD") => "United States - Dollar",
+        (false, "KZT") => "Kazakhstan - Tenge",
+        (false, "EUR") => "Euro Area - Euro",
+        (false, "RUB") => "Russia - Ruble",
+        (true, "USD") => "США - Доллар",
+        (true, "KZT") => "Казахстан - Тенге",
+        (true, "EUR") => "Еврозона - Евро",
+        (true, "RUB") => "Россия - Рубль",
+        _ => tr(n),
+    }
+}
 fn combo(ui: &mut Ui, bounds: Rect, id: &str, index: &mut usize, names: &[&str]) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(bounds), |ui| {
+        ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
         egui::ComboBox::from_id_salt(id)
-            .selected_text(tr(names.get(*index).copied().unwrap_or("Currency")))
-            .width(bounds.width().min(236.0))
+            .selected_text(unit_name(names.get(*index).copied().unwrap_or("Currency")))
+            .width(1.)
             .show_ui(ui, |ui| {
                 for (i, name) in names.iter().enumerate() {
-                    ui.selectable_value(index, i, tr(name));
+                    ui.selectable_value(index, i, unit_name(name));
                 }
             });
     });
@@ -488,9 +645,9 @@ fn fetch_rates() -> RateResult {
         .read_json()?;
     rows.retain(|r| r.rate.is_finite() && r.rate > 0.0 && !r.quote.eq_ignore_ascii_case("USD"));
     rows.sort_by(|a, b| a.quote.cmp(&b.quote));
-    if let Some(pos) = rows.iter().position(|r| r.quote == "EUR") {
-        let eur = rows.remove(pos);
-        rows.insert(0, eur);
+    if let Some(pos) = rows.iter().position(|r| r.quote == "KZT") {
+        let local = rows.remove(pos);
+        rows.insert(0, local);
     }
     rows.insert(
         0,
@@ -534,8 +691,10 @@ impl Dates {
     fn show(&mut self, ui: &mut Ui, palette: Palette) {
         ui.add_space(5.0);
         ui.scope_builder(
-            egui::UiBuilder::new().max_rect(ui.max_rect().shrink2(Vec2::new(6.0, 0.0))),
+            egui::UiBuilder::new().max_rect(ui.max_rect().shrink2(Vec2::new(12.0, 0.0))),
             |ui| {
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                ui.spacing_mut().interact_size.y = 26.;
                 egui::ComboBox::from_id_salt("date-mode")
                     .selected_text(if self.mode == DateMode::Difference {
                         tr("Difference between dates")
@@ -554,18 +713,30 @@ impl Dates {
                             tr("Add or subtract days"),
                         );
                     });
-                ui.add_space(23.0);
-                ui.label(tr("From"));
+                ui.add_space(17.0);
+                ui.label(
+                    RichText::new(tr("From"))
+                        .font(font(12.))
+                        .color(palette.secondary),
+                );
                 ui.add_space(4.0);
                 calendar(ui, &mut self.from, "from");
-                ui.add_space(17.0);
+                ui.add_space(24.0);
                 let output = match self.mode {
                     DateMode::Difference => {
-                        ui.label(tr("To"));
+                        ui.label(
+                            RichText::new(tr("To"))
+                                .font(font(12.))
+                                .color(palette.secondary),
+                        );
                         ui.add_space(4.0);
                         calendar(ui, &mut self.to, "to");
-                        ui.add_space(20.0);
-                        ui.label(tr("Difference"));
+                        ui.add_space(25.0);
+                        ui.label(
+                            RichText::new(tr("Difference"))
+                                .font(font(12.))
+                                .color(palette.secondary),
+                        );
                         describe_difference(self.from, self.to)
                     }
                     DateMode::Shift => {
@@ -585,17 +756,17 @@ impl Dates {
                             }
                         });
                         ui.add_space(18.0);
-                        ui.label(tr("Date"));
+                        ui.label(
+                            RichText::new(tr("Date"))
+                                .font(font(12.))
+                                .color(palette.secondary),
+                        );
                         shift_date(self.from, self.delta, self.subtract)
                             .map(date_text)
                             .unwrap_or_else(|| tr("Date out of range").into())
                     }
                 };
-                ui.label(
-                    RichText::new(output)
-                        .font(semibold(24.0))
-                        .color(palette.ink),
-                );
+                ui.label(RichText::new(output).font(font(14.0)).color(palette.ink));
             },
         );
     }
@@ -624,7 +795,7 @@ fn date_text(date: NaiveDate) -> String {
     if crate::russian() {
         date.format("%d.%m.%Y").to_string()
     } else {
-        date.format("%A, %B %e, %Y").to_string()
+        date.format("%B %-d, %Y").to_string()
     }
 }
 
@@ -634,7 +805,7 @@ fn calendar(ui: &mut Ui, date: &mut NaiveDate, id: &str) {
         let mut month = ui
             .data(|d| d.get_temp::<NaiveDate>(key))
             .unwrap_or_else(|| date.with_day(1).unwrap());
-        ui.menu_button(date_text(*date), |ui| {
+        ui.menu_button(format!("{}  \u{e787}", date_text(*date)), |ui| {
             let ru = crate::russian();
             ui.horizontal(|ui| {
                 if ui.small_button("<").clicked() {
