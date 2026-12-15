@@ -4,7 +4,7 @@
 
 ## English
 
-Open **calculator-win11-rust-2.4.exe** on Windows x64. No Rust installation is needed to run the executable.
+Open **calculator-win11-rust-2.5.exe** on Windows x64. No Rust installation is needed to run the executable.
 
 ### Language
 
@@ -20,7 +20,7 @@ The app follows the Windows display language automatically. Russian selects Russ
 | Alt+4 | Programmer | Select HEX, DEC, OCT or BIN. Change word size or toggle bits. |
 | Alt+5 | Date calculation | Compare two dates or add and subtract years, months and days. |
 
-The default window measures 320 × 500 at 100% scale. Click either converter amount to change the direction. The menu also includes 13 converters. Currency uses [Frankfurter](https://frankfurter.dev/) and needs internet access to load reference rates. The conversion amount stays on your PC.
+The default window measures 320 × 500 at 100% scale. Click either converter amount to change the direction. The menu also includes 13 converters. Currency reads the Windows Calculator currency tables when available. **Update rates** reloads those local files. To obtain a newer Windows quote, update the original app first. If the tables are missing or unreadable, the app requests rates from [Frankfurter](https://frankfurter.dev/). The conversion amount stays on your PC.
 
 In Standard, Enter evaluates, Esc resets, Delete clears the current entry, Backspace removes a digit and F9 changes the sign. Ctrl+C and Ctrl+V copy and paste numbers. MS stores a value, MR recalls it and MC clears memory. The history icon opens recent calculations. The pin button keeps the calculator above other windows.
 
@@ -38,13 +38,13 @@ Cargo writes the desktop executable to `target/release/calculator-gui.exe`. The 
 
 ### Scope and credits
 
-This independent Rust implementation uses Windows Calculator 11.2607.0.0 as its reference. It uses floating-point arithmetic, numeric graph plotting and a separate exchange-rate provider. Precision, graph analysis, advanced layouts and some shortcuts differ from the Windows app.
+This independent Rust implementation uses Windows Calculator 11.2607.0.0 as its reference. It uses floating-point arithmetic, numeric graph plotting and a fallback exchange-rate provider. Precision, graph analysis, advanced layouts and some shortcuts differ from the Windows app.
 
 Icons, unit labels, conversion factors and navigation glyphs are adapted from [Microsoft Calculator](https://github.com/microsoft/calculator/tree/e6b8a4e). See the [MIT license](LICENSE-MICROSOFT-CALCULATOR) and [notices](NOTICE-MICROSOFT-CALCULATOR.txt).
 
 ## Русский
 
-Откройте **calculator-win11-rust-2.4.exe** в Windows x64. Для запуска готовой программы установка Rust не требуется.
+Откройте **calculator-win11-rust-2.5.exe** в Windows x64. Для запуска готовой программы установка Rust не требуется.
 
 ### Язык
 
@@ -60,7 +60,7 @@ Icons, unit labels, conversion factors and navigation glyphs are adapted from [M
 | Alt+4 | Программист | Выберите HEX, DEC, OCT или BIN. Можно менять разрядность и переключать биты. |
 | Alt+5 | Вычисление даты | Сравните две даты или прибавьте и вычтите годы, месяцы и дни. |
 
-При масштабе 100% размер окна по умолчанию составляет 320 × 500. Чтобы изменить направление пересчёта, нажмите на нужное число. В меню есть 13 конвертеров. Для загрузки справочных курсов валют с [Frankfurter](https://frankfurter.dev/) нужен интернет. Сумма конвертации остаётся на компьютере.
+При масштабе 100% размер окна по умолчанию составляет 320 × 500. Чтобы изменить направление пересчёта, нажмите на нужное число. В меню есть 13 конвертеров. Курсы и названия валют берутся из локальных таблиц калькулятора Windows. Кнопка **Обновить курсы** перечитывает их. Для получения свежих курсов Windows сначала обновите их в оригинальном приложении. Если таблицы недоступны, используется [Frankfurter](https://frankfurter.dev/). Сумма конвертации остаётся на компьютере.
 
 В обычном режиме Enter вычисляет результат, Esc сбрасывает вычисление, Delete очищает ввод, Backspace удаляет цифру, F9 меняет знак. Ctrl+C и Ctrl+V копируют и вставляют числа. MS сохраняет значение, MR вызывает его, MC очищает память. Значок журнала открывает недавние вычисления. Кнопка закрепления оставляет калькулятор поверх других окон.
 
@@ -78,6 +78,6 @@ Cargo создаст файл `target/release/calculator-gui.exe`. Отдель�
 
 ### Особенности реализации и источники
 
-Образцом для этой реализации на Rust послужил Windows Calculator 11.2607.0.0. Программа использует числа с плавающей точкой, численное построение графиков и отдельный источник валютных курсов. Точность, анализ графиков, компоновка дополнительных режимов и некоторые клавиатурные сокращения отличаются от приложения Windows.
+Образцом для этой реализации на Rust послужил Windows Calculator 11.2607.0.0. Программа использует числа с плавающей точкой, численное построение графиков и резервный источник валютных курсов. Точность, анализ графиков, компоновка дополнительных режимов и некоторые клавиатурные сокращения отличаются от приложения Windows.
 
 Значки, названия единиц, коэффициенты пересчёта и символы меню адаптированы из [Microsoft Calculator](https://github.com/microsoft/calculator/tree/e6b8a4e). См. [лицензию MIT](LICENSE-MICROSOFT-CALCULATOR) и [уведомления](NOTICE-MICROSOFT-CALCULATOR.txt).

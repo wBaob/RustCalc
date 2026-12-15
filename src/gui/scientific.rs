@@ -10,6 +10,9 @@ pub(crate) struct Scientific {
     result: Option<Result<f64, &'static str>>,
     angle: Angle,
     secondary: bool,
+    hyperbolic: bool,
+    inverse: bool,
+    evaluated: bool,
     fixed: bool,
     memory: Vec<f64>,
     history: Vec<(String, f64)>,
@@ -25,6 +28,7 @@ impl Scientific {
         for event in ui.input(|i| i.events.clone()) {
             match event {
                 egui::Event::Text(t) if !ui.input(|i| i.modifiers.alt) => match t.as_str() {
+                    "-" => self.command("−"),
                     "*" => self.command("×"),
                     "/" => self.command("÷"),
                     "=" => self.calculate(),
@@ -34,7 +38,8 @@ impl Scientific {
                     key, pressed: true, ..
                 } => match key {
                     Key::Enter => self.calculate(),
-                    Key::Escape | Key::Delete => self.command("C"),
+                    Key::Escape => self.command("C"),
+                    Key::Delete => self.command("CE"),
                     Key::Backspace => self.command("⌫"),
                     _ => {}
                 },
@@ -53,8 +58,12 @@ impl Scientific {
         if self.result.is_some() {
             label(
                 ui,
-                rect(left, top - 6., width - 9., 20.),
-                &format!("{} =", self.expression),
+                rect(left, top - 1., width - 9., 20.),
+                &format!(
+                    "{}{}",
+                    self.expression,
+                    if self.evaluated { " =" } else { "" }
+                ),
                 font(14.),
                 palette.secondary,
                 Align2::RIGHT_CENTER,
@@ -123,33 +132,92 @@ impl Scientific {
                     ui.menu_button(
                         format!("\u{f892}   {}   \u{e70d}", tr("Trigonometry")),
                         |ui| {
-                            egui::ScrollArea::vertical()
-                                .max_height(200.0)
-                                .show(ui, |ui| {
-                                    for op in [
-                                        "sin", "cos", "tan", "asin", "acos", "atan", "sinh",
-                                        "cosh", "tanh", "asinh", "acosh", "atanh", "sec", "csc",
-                                        "cot", "asec", "acsc", "acot", "sech", "csch", "coth",
-                                        "asech", "acsch", "acoth",
-                                    ] {
-                                        if ui.button(op).clicked() {
-                                            self.unary(op);
+                            let (grid, _) =
+                                ui.allocate_exact_size(Vec2::new(258., 95.), egui::Sense::hover());
+                            for (i, key) in ["2nd", "sin", "cos", "tan", "hyp", "sec", "csc", "cot"]
+                                .into_iter()
+                                .enumerate()
+                            {
+                                let toggle = i % 4 == 0;
+                                let active = match i {
+                                    0 => self.inverse,
+                                    4 => self.hyperbolic,
+                                    _ => false,
+                                };
+                                let op = if toggle {
+                                    key.into()
+                                } else {
+                                    format!(
+                                        "{}{}{}",
+                                        if self.inverse { "a" } else { "" },
+                                        key,
+                                        if self.hyperbolic { "h" } else { "" }
+                                    )
+                                };
+                                let title = if !toggle && self.inverse {
+                                    format!("{}⁻¹", &op[1..])
+                                } else {
+                                    op.clone()
+                                };
+                                if control(
+                                    ui,
+                                    grid_cell(grid, i, 4, 2, 2.),
+                                    if i == 0 {
+                                        glyph("\u{f897}", key, 14.)
+                                    } else {
+                                        caption(&title, &op, 12.)
+                                    },
+                                    if active { Tone::Accent } else { Tone::Fill },
+                                    palette,
+                                ) {
+                                    match i {
+                                        0 => self.inverse = !self.inverse,
+                                        4 => self.hyperbolic = !self.hyperbolic,
+                                        _ => {
+                                            self.unary(&op);
                                             ui.close_menu();
                                         }
                                     }
-                                });
+                                }
+                            }
                         },
                     );
                     ui.menu_button(format!("\u{f893}   {}   \u{e70d}", tr("Function")), |ui| {
-                        for (name, op) in [
-                            ("Absolute value", "abs"),
-                            ("Floor", "floor"),
-                            ("Ceiling", "ceil"),
-                            ("Integer part", "trunc"),
-                            ("Fractional part", "frac"),
-                        ] {
-                            if ui.button(tr(name)).clicked() {
-                                self.unary(op);
+                        let (grid, _) =
+                            ui.allocate_exact_size(Vec2::new(193., 95.), egui::Sense::hover());
+                        for (i, (key, op)) in [
+                            ("\u{f884}", "abs"),
+                            ("\u{f885}", "floor"),
+                            ("\u{f886}", "ceil"),
+                            ("rand", "rand"),
+                            ("→dms", "dms"),
+                            ("→deg", "degrees"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            if control(
+                                ui,
+                                grid_cell(grid, i, 3, 2, 2.),
+                                if i < 3 {
+                                    glyph(key, op, 14.)
+                                } else {
+                                    caption(key, op, 12.)
+                                },
+                                Tone::Fill,
+                                palette,
+                            ) {
+                                if op == "rand" {
+                                    let mut bytes = [0; 8];
+                                    if getrandom::getrandom(&mut bytes).is_ok() {
+                                        self.load(
+                                            (u64::from_le_bytes(bytes) >> 11) as f64
+                                                / 9007199254740992.,
+                                        );
+                                    }
+                                } else {
+                                    self.unary(op);
+                                }
                                 ui.close_menu();
                             }
                         }
@@ -187,6 +255,16 @@ impl Scientific {
                 Tone::Number
             } else {
                 Tone::Fill
+            };
+            let text = if text == "C"
+                && self.result.is_none()
+                && self
+                    .expression
+                    .ends_with(|ch: char| ch.is_ascii_digit() || matches!(ch, '.' | ','))
+            {
+                "CE"
+            } else {
+                text
             };
             let face = key_face(text, tone);
             if control(ui, grid_cell(keypad, i, 5, 7, 2.0), face, tone, palette) {
@@ -241,6 +319,17 @@ impl Scientific {
     fn command(&mut self, text: &str) {
         match text {
             "=" => self.calculate(),
+            "CE" => {
+                self.result = None;
+                let end = self
+                    .expression
+                    .trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ','))
+                    .len();
+                self.expression.truncate(end);
+                if end != 0 {
+                    self.expression.push('0');
+                }
+            }
             "C" => {
                 self.result = None;
                 self.expression.clear();
@@ -250,8 +339,15 @@ impl Scientific {
                 self.expression.pop();
             }
             "2nd" => self.secondary = !self.secondary,
-            "π" => self.term("pi"),
-            "e" => self.term("e"),
+            "π" | "e" => {
+                let literal = if text == "π" { "pi" } else { "e" };
+                self.term(literal);
+                if self.expression == literal {
+                    self.evaluated = false;
+                    self.result = Some(evaluate(literal, self.angle));
+                }
+            }
+
             "x²" => self.wrap("(", ")^2"),
             "x³" => self.wrap("(", ")^3"),
             "√x" => self.unary("sqrt"),
@@ -298,6 +394,28 @@ impl Scientific {
             _ => {
                 if self.result.take().is_some() {
                     self.expression.clear();
+                }
+                if matches!(text, "." | ",") {
+                    let token = self
+                        .expression
+                        .rsplit(['+', '-', '*', '/', '^', '(', ';', '%'])
+                        .next()
+                        .unwrap_or("");
+                    if token.contains(['.', ',']) {
+                        return;
+                    }
+                    if token.is_empty() {
+                        self.expression.push('0');
+                    }
+                }
+                if text.len() == 1
+                    && text.as_bytes()[0].is_ascii_digit()
+                    && (self.expression == "0"
+                        || ["+0", "-0", "*0", "/0", "(0"]
+                            .iter()
+                            .any(|p| self.expression.ends_with(p)))
+                {
+                    self.expression.pop();
                 }
                 if self.expression.len() < 512 {
                     self.expression
@@ -346,6 +464,7 @@ impl Scientific {
     }
 
     fn calculate(&mut self) {
+        self.evaluated = true;
         let mut expression = self.expression.trim().to_string();
         if expression.is_empty() {
             return;
@@ -397,9 +516,15 @@ impl Scientific {
         }
         if let Some(input) = self.current_value() {
             self.expression = format!("{prefix}{input}{suffix}");
-            self.calculate();
+            self.evaluated = false;
+            self.result = Some(evaluate(
+                &crate::locale::math_input(&self.expression),
+                self.angle,
+            ));
         } else if self.expression.is_empty() {
-            self.expression = prefix.to_owned();
+            self.expression = format!("{prefix}0{suffix}");
+            self.evaluated = false;
+            self.result = Some(evaluate(&self.expression, self.angle));
         }
     }
 
@@ -438,5 +563,47 @@ pub(super) fn key_face(text: &str, tone: Tone) -> crate::Face<'_> {
         "=" => glyph("\u{e94e}", text, 14.0),
         "±" => glyph("\u{f898}", text, 14.0),
         _ => caption(text, text, 14.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scientific_sequences() {
+        for (expression, want) in [
+            ("dms(12.5)", 12.3),
+            ("degrees(12.3)", 12.5),
+            ("degrees(dms(-30.125))", -30.125),
+            ("sin(180)", 0.),
+            ("cos(90)", 0.),
+        ] {
+            assert!((evaluate(expression, Angle::Degrees).unwrap() - want).abs() < 1e-10);
+        }
+        assert!(evaluate("tan(90)", Angle::Degrees).is_err());
+        for (keys, want) in [
+            ("5 n!", 120.),
+            ("2 + 3 × 4 =", 14.),
+            ("2 + 5 CE 3 =", 5.),
+            ("2 xʸ 8 =", 256.),
+            ("9 √x", 3.),
+            ("8 ʸ√x 3 =", 2.),
+            ("2 7 ∛x", 3.),
+            ("π", std::f64::consts::PI),
+            ("5 mod 2 =", 1.),
+            ("2 exp 3 =", 2000.),
+            ("2 MS C MR", 2.),
+            ("2 . . 5 =", 2.5),
+        ] {
+            let mut c = Scientific::default();
+            for k in keys.split_whitespace() {
+                c.command(k);
+            }
+            assert!(
+                (c.current_value().unwrap_or(f64::NAN) - want).abs() < 1e-10,
+                "{keys}: {}",
+                c.expression
+            );
+        }
     }
 }

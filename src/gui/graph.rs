@@ -366,19 +366,20 @@ impl Graph {
             self.half_width =
                 (self.half_width * (-f64::from(scroll) * 0.006).exp()).clamp(0.001, 1.0e7);
         }
-        let half_height = self.half_width * f64::from(bounds.height() / bounds.width());
+        let half_height = self.half_width;
+        let scale_y = f64::from(bounds.height()) / (2. * half_height);
         let scale = f64::from(bounds.width()) / (2.0 * self.half_width);
         if response.dragged() {
             let delta = ui.input(|i| i.pointer.delta());
             self.center[0] -= f64::from(delta.x) / scale;
-            self.center[1] += f64::from(delta.y) / scale;
+            self.center[1] += f64::from(delta.y) / scale_y;
         }
         let painter = ui.painter().with_clip_rect(bounds);
         painter.rect_filled(bounds, 3.0, palette.layered);
         let point = |x: f64, y: f64| {
             Pos2::new(
                 bounds.center().x + ((x - self.center[0]) * scale) as f32,
-                bounds.center().y - ((y - self.center[1]) * scale) as f32,
+                bounds.center().y - ((y - self.center[1]) * scale_y) as f32,
             )
         };
         let step = 10.0_f64.powf((self.half_width / 4.0).log10().floor());
@@ -488,7 +489,7 @@ impl Graph {
                 let to_world = |screen: Pos2| {
                     (
                         self.center[0] + f64::from(screen.x - bounds.center().x) / scale,
-                        self.center[1] - f64::from(screen.y - bounds.center().y) / scale,
+                        self.center[1] - f64::from(screen.y - bounds.center().y) / scale_y,
                     )
                 };
                 draw_relation(&painter, bounds, color(i), relation, |screen| {

@@ -31,6 +31,25 @@ enum Page {
 }
 
 impl Page {
+    fn restore() -> Self {
+        let Some(name) = locale::theme_path()
+            .and_then(|p| std::fs::read_to_string(p.with_file_name("mode.txt")).ok())
+        else {
+            return Self::Standard;
+        };
+        [
+            Self::Standard,
+            Self::Scientific,
+            Self::Graphing,
+            Self::Programmer,
+            Self::Date,
+        ]
+        .into_iter()
+        .chain(Converter::ALL.iter().copied().map(Self::Convert))
+        .find(|p| p.title() == name)
+        .unwrap_or_default()
+    }
+
     fn title(self) -> &'static str {
         match self {
             Self::Standard => "Standard",
@@ -254,6 +273,14 @@ impl App {
     fn change_page(&mut self, page: Page) {
         if page == Page::Settings && self.page != Page::Settings {
             self.previous_page = self.page;
+        }
+        #[cfg(not(test))]
+        if page != Page::Settings && self.page != page {
+            if let Some(path) = locale::theme_path().map(|p| p.with_file_name("mode.txt")) {
+                if std::fs::create_dir_all(path.parent().unwrap()).is_ok() {
+                    let _ = std::fs::write(path, page.title());
+                }
+            }
         }
         self.page = page;
         self.menu = false;
@@ -1309,6 +1336,11 @@ fn control(ui: &mut Ui, bounds: Rect, face: Face<'_>, tone: Tone, palette: Palet
     if face.name != face.text && enabled {
         response.on_hover_text(face.name);
     }
+    #[cfg(test)]
+    if enabled && ui.is_rect_visible(bounds) {
+        desktop_tests::CONTROLS
+            .with_borrow_mut(|v| v.push((face.name.to_owned(), bounds.center(), activated)));
+    }
     enabled && activated
 }
 
@@ -1523,6 +1555,7 @@ fn main() -> eframe::Result {
             }
             configure_fonts(&creation.egui_ctx);
             Ok(Box::new(App {
+                page: Page::restore(),
                 theme: match locale::theme_path()
                     .and_then(|p| std::fs::read_to_string(p).ok())
                     .as_deref()
@@ -1609,5 +1642,92 @@ mod desktop_tests {
                 page.title()
             );
         }
+    }
+
+    thread_local! {
+        pub(super) static CONTROLS:std::cell::RefCell<Vec<(String,Pos2,bool)>>=const{std::cell::RefCell::new(Vec::new())};
+    }
+    fn click(ctx: &Context, app: &mut App, pos: Pos2) {
+        for pressed in [true, false] {
+            CONTROLS.with_borrow_mut(Vec::clear);
+            frame(
+                ctx,
+                app,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+    }
+    #[test]
+    fn click_every_enabled_key_at_minimum_size() {
+        let ctx = Context::default();
+        configure_fonts(&ctx);
+        let mut total = 0;
+        for (page, setup) in [
+            (Page::Standard, None),
+            (Page::Scientific, None),
+            (Page::Scientific, Some((34., 276.))),
+            (Page::Programmer, None),
+            (Page::Programmer, Some((25., 151.))),
+            (Page::Programmer, Some((82., 245.))),
+            (Page::Graphing, None),
+            (Page::Graphing, Some((292., 55.))),
+            (Page::Graphing, Some((34., 275.))),
+        ]
+        .into_iter()
+        .chain(
+            Converter::ALL
+                .iter()
+                .copied()
+                .map(|c| (Page::Convert(c), None)),
+        ) {
+            let prepare = || {
+                let mut app = App::default();
+                app.change_page(page);
+                app.modes.prepare_audit();
+                app.standard.press(Action::MemoryStore);
+                frame(&ctx, &mut app, vec![]);
+                if let Some((x, y)) = setup {
+                    if page == Page::Graphing && y > 100. {
+                        click(&ctx, &mut app, Pos2::new(292., 55.));
+                        frame(&ctx, &mut app, vec![]);
+                    }
+                    click(&ctx, &mut app, Pos2::new(x, y));
+                }
+                CONTROLS.with_borrow_mut(Vec::clear);
+                frame(&ctx, &mut app, vec![]);
+                app
+            };
+            let _ = prepare();
+            let targets = CONTROLS.with_borrow(Clone::clone);
+            assert!(targets.len() > 5);
+            println!(
+                "hit targets {} {:?}: {}",
+                page.title(),
+                setup,
+                targets.len()
+            );
+            for (name, pos, _) in targets {
+                let mut app = prepare();
+                click(&ctx, &mut app, pos);
+                CONTROLS.with_borrow(|v| {
+                    assert!(
+                        v.iter().any(|(n, p, a)| *a && n == &name && *p == pos),
+                        "{} {name} {pos:?}",
+                        page.title()
+                    )
+                });
+                frame(&ctx, &mut app, vec![]);
+                total += 1;
+            }
+        }
+        println!("clicks={total}");
     }
 }

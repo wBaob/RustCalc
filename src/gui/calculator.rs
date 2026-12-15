@@ -196,7 +196,7 @@ impl Calculator {
         if text == "0" || text == "-0" {
             text.pop();
         }
-        if text.len() < 17 {
+        if text.bytes().filter(u8::is_ascii_digit).count() < 16 {
             text.push(digit);
         }
     }

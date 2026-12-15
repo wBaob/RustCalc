@@ -169,38 +169,44 @@ impl Programmer {
                 Align2::LEFT_CENTER,
             );
         }
-        ui.scope_builder(
-            egui::UiBuilder::new().max_rect(rect(x + 3.0, y + 191.0, w - 6.0, 27.0)),
-            |ui| {
-                ui.style_mut().override_font_id = Some(font(12.));
-                ui.spacing_mut().button_padding = Vec2::new(8., 6.);
-                ui.horizontal(|ui| {
-                    ui.menu_button(format!("\u{f895}   {}   \u{e70d}", tr("Bitwise")), |ui| {
-                        for op in [Op::And, Op::Or, Op::Xor, Op::Nand, Op::Nor] {
-                            if ui.button(op.name()).clicked() {
-                                self.choose(op);
+        if !self.bits {
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(rect(x + 3.0, y + 191.0, w - 6.0, 27.0)),
+                |ui| {
+                    ui.style_mut().override_font_id = Some(font(12.));
+                    ui.spacing_mut().button_padding = Vec2::new(8., 6.);
+                    ui.horizontal(|ui| {
+                        ui.menu_button(format!("\u{f895}   {}   \u{e70d}", tr("Bitwise")), |ui| {
+                            for op in [Op::And, Op::Or, Op::Xor, Op::Nand, Op::Nor] {
+                                if ui.button(op.name()).clicked() {
+                                    self.choose(op);
+                                    ui.close_menu();
+                                }
+                            }
+                            if ui.button("NOT").clicked() {
+                                self.command("NOT");
                                 ui.close_menu();
                             }
-                        }
-                        if ui.button("NOT").clicked() {
-                            self.command("NOT");
-                            ui.close_menu();
-                        }
+                        });
+                        ui.menu_button(
+                            format!("\u{e301}   {}   \u{e70d}", tr("Bit shift")),
+                            |ui| {
+                                for (name, op) in [
+                                    ("Arithmetic shift", Op::Rsh),
+                                    ("Logical shift", Op::LogicalRsh),
+                                    ("Rotate", Op::Ror),
+                                ] {
+                                    if ui.selectable_value(&mut self.shift, op, tr(name)).clicked()
+                                    {
+                                        ui.close_menu();
+                                    }
+                                }
+                            },
+                        );
                     });
-                    ui.menu_button(format!("\u{e301}   {}   \u{e70d}", tr("Bit shift")), |ui| {
-                        for (name, op) in [
-                            ("Arithmetic shift", Op::Rsh),
-                            ("Logical shift", Op::LogicalRsh),
-                            ("Rotate", Op::Ror),
-                        ] {
-                            if ui.selectable_value(&mut self.shift, op, tr(name)).clicked() {
-                                ui.close_menu();
-                            }
-                        }
-                    });
-                });
-            },
-        );
+                },
+            );
+        }
         let word = match self.width {
             64 => "QWORD",
             32 => "DWORD",
@@ -267,21 +273,55 @@ impl Programmer {
         );
         let keypad = Rect::from_min_max(Pos2::new(x, y + 219.0), bounds.max - Vec2::new(0.0, 4.0));
         if self.bits {
-            let count = self.width as usize;
-            for i in 0..count {
-                let bit = count - 1 - i;
+            let pad =
+                Rect::from_min_max(Pos2::new(x + 2., y + 178.), bounds.max - Vec2::new(2., 4.));
+            let cell = pad.width() / 4.;
+            let row = pad.height() / 4.;
+            for i in 0..64usize {
+                let bit = 63 - i;
                 let flag = self.value & (1u64 << bit) != 0;
+                let enabled = bit < self.width as usize;
+                let b = rect(
+                    pad.left()
+                        + cell * ((i / 4) % 4) as f32
+                        + cell * (0.08 + 0.21 * (i % 4) as f32),
+                    pad.top() + row * (i / 16) as f32,
+                    cell * 0.21,
+                    row * 0.60,
+                );
                 let name = format!("{} {bit}", if crate::russian() { "Бит" } else { "Bit" });
+                let mut colors = palette;
+                if flag {
+                    colors.ink = palette.accent;
+                }
                 if control(
                     ui,
-                    grid_cell(keypad, i, 8, count / 8, 2.0),
-                    caption(if flag { "1" } else { "0" }, &name, 14.0),
-                    if flag { Tone::Accent } else { Tone::Fill },
-                    palette,
+                    b,
+                    caption("", &name, 18.),
+                    if enabled { Tone::Clear } else { Tone::Disabled },
+                    colors,
                 ) {
                     self.value ^= 1u64 << bit;
                     self.error = None;
                     self.waiting = false;
+                    self.replace = true;
+                    self.repeat = None;
+                }
+                ui.painter().text(
+                    b.center(),
+                    Align2::CENTER_CENTER,
+                    if flag { "1" } else { "0" },
+                    semibold(20.),
+                    if enabled { colors.ink } else { palette.muted },
+                );
+                if bit % 4 == 0 {
+                    ui.painter().text(
+                        b.center() + Vec2::new(0., row * 0.36),
+                        Align2::CENTER_CENTER,
+                        bit.to_string(),
+                        font(12.),
+                        palette.secondary,
+                    );
                 }
             }
         } else {
@@ -290,6 +330,11 @@ impl Programmer {
                 "4", "5", "6", "−", "E", "1", "2", "3", "+", "F", "±", "0", ".", "=",
             ];
             for (i, text) in keys.into_iter().enumerate() {
+                let text = if text == "C" && self.value != 0 && !self.waiting && !self.replace {
+                    "CE"
+                } else {
+                    text
+                };
                 let digit = if text == "C₁" {
                     Some('C')
                 } else if text.len() == 1 && text != "C" {
@@ -402,6 +447,7 @@ impl Programmer {
             self.value
         };
         self.width = width;
+        self.stack.clear();
         self.set_value(current);
         self.pending = None;
         self.repeat = None;

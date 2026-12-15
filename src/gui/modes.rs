@@ -20,6 +20,11 @@ pub struct Modes {
 }
 
 impl Modes {
+    #[cfg(test)]
+    pub fn prepare_audit(&mut self) {
+        self.converter.currency.started = true;
+    }
+
     pub fn toggle_history(&mut self) {
         self.scientific.toggle_panel(false);
     }
@@ -210,7 +215,21 @@ impl Conversion {
         if kind == Converter::Currency && !self.currency.started {
             self.currency.refresh(ui.ctx());
         }
-        self.currency.poll();
+        if kind == Converter::Currency {
+            let prior = [self.source, self.target]
+                .map(|i| self.currency.rows.get(i).map(|r| r.quote.clone()));
+            self.currency.poll();
+            for (index, code) in [&mut self.source, &mut self.target].into_iter().zip(prior) {
+                if let Some(code) = code {
+                    *index = self
+                        .currency
+                        .rows
+                        .iter()
+                        .position(|r| r.quote == code)
+                        .unwrap_or(0);
+                }
+            }
+        }
         let bounds = ui.max_rect();
         let focus = ui.memory(|m| m.focused().is_some());
         for event in ui.input(|i| i.events.clone()) {
@@ -247,7 +266,13 @@ impl Conversion {
             self.currency
                 .rows
                 .iter()
-                .map(|r| r.quote.as_str())
+                .map(|r| {
+                    if r.label.is_empty() {
+                        r.quote.as_str()
+                    } else {
+                        r.label.as_str()
+                    }
+                })
                 .collect()
         } else {
             kind.units().iter().map(|u| u.name).collect()
@@ -281,18 +306,29 @@ impl Conversion {
         } else {
             Some(kind.units()[a].convert(amount, kind.units()[b]))
         };
-        let shown = result.map(compact).unwrap_or_else(|| "—".into());
+        let shown = result
+            .map(|v| {
+                if money {
+                    currency_amount(v, &self.currency.rows[b].quote)
+                } else {
+                    converted_value(v, &self.input)
+                }
+            })
+            .unwrap_or_else(|| "—".into());
         for i in 0..2 {
             let active = (i == 1) == self.reverse;
-            let value = crate::decimal(if active { &self.input } else { &shown });
+            let value =
+                crate::group_number(&if active { &self.input } else { &shown }.replace('-', "−"));
             let y = top + 88. * i as f32;
             let offset = if money { 27. } else { 0. };
             if money {
-                let code = names
-                    .get(if i == 0 { self.source } else { self.target })
-                    .copied()
-                    .unwrap_or("");
+                let row = self
+                    .currency
+                    .rows
+                    .get(if i == 0 { self.source } else { self.target });
+                let code = row.map_or("", |r| r.quote.as_str());
                 let symbol = match code {
+                    _ if row.is_some_and(|r| !r.symbol.is_empty()) => row.unwrap().symbol.as_str(),
                     "USD" => "$",
                     "KZT" => "₸",
                     "EUR" => "€",
@@ -344,16 +380,12 @@ impl Conversion {
             kind,
             Converter::Temperature | Converter::Angle | Converter::Power
         );
-        if signed {
-            let extra: &[(&str, &str)] = match kind {
-                Converter::Temperature => &[("Kelvin", "K")],
-                Converter::Power => &[
-                    ("BTUs/minute", "BTU/min"),
-                    ("Foot-pounds/minute", "ft•lb/min"),
-                    ("Watts", "W"),
-                ],
-                _ => &[("Gradians", "grad")],
-            };
+        let other = if money {
+            Vec::new()
+        } else {
+            suggestions(kind, a, b, amount, signed)
+        };
+        if !other.is_empty() {
             label(
                 ui,
                 rect(left, top + 171., 270., 18.),
@@ -366,22 +398,24 @@ impl Conversion {
                 palette.secondary,
                 Align2::LEFT_CENTER,
             );
-            for (i, (name, unit)) in extra.iter().enumerate() {
-                if let Some(u) = kind.units().iter().find(|u| u.name == *name) {
-                    let n = kind.units()[a].convert(amount, *u);
-                    let txt = format!(
-                        "{} {unit}",
-                        crate::decimal(&rounded(n, if n.abs() < 100. { 3 } else { 4 }))
-                    );
-                    label(
-                        ui,
-                        rect(left + 98. * i as f32, top + 188., 98., 22.),
-                        &txt,
-                        font(14.),
-                        palette.ink,
-                        Align2::LEFT_CENTER,
-                    );
+            let mut x = left;
+            for (n, unit) in other.iter().take(3) {
+                let number = crate::group_number(&n.replace('-', "−"));
+                let num = ui
+                    .painter()
+                    .layout_no_wrap(number, semibold(14.), palette.ink);
+                let suffix =
+                    ui.painter()
+                        .layout_no_wrap(format!(" {unit}"), font(14.), palette.secondary);
+                let w = num.size().x + suffix.size().x;
+                if x + w > bounds.right() {
+                    break;
                 }
+                let pos = egui::pos2(x, top + 190.);
+                ui.painter()
+                    .galley(pos + Vec2::new(num.size().x, 0.), suffix, palette.secondary);
+                ui.painter().galley(pos, num, palette.ink);
+                x += w + 30.;
             }
         }
         if kind == Converter::Currency {
@@ -392,15 +426,28 @@ impl Conversion {
             } else {
                 self.currency
                     .rate_date(self.source, self.target)
-                    .map(|date| format!("{} {date}", tr("Rates as of")))
+                    .map(|date| {
+                        if self.currency.rows[a].label.is_empty() {
+                            format!("{} {date}", tr("Rates as of"))
+                        } else {
+                            format!(
+                                "{} {date}",
+                                if crate::russian() {
+                                    "Обновлено"
+                                } else {
+                                    "Updated"
+                                }
+                            )
+                        }
+                    })
                     .unwrap_or_default()
             };
             if let Some(rate) = self.currency.convert(1., a, b) {
                 let rate = format!(
                     "1 {} = {} {}",
-                    names[a],
-                    crate::decimal(&compact(rate)),
-                    names[b]
+                    self.currency.rows[a].quote,
+                    crate::decimal(&fixed(rate, 4 + (-rate.log10()).max(0.) as usize)),
+                    self.currency.rows[b].quote
                 );
                 label(
                     ui,
@@ -484,6 +531,14 @@ impl Conversion {
     }
 
     fn edit(&mut self, edit: &str) {
+        if matches!(edit, "-" | "±")
+            && !matches!(
+                self.kind,
+                Converter::Temperature | Converter::Power | Converter::Angle
+            )
+        {
+            return;
+        }
         if self.replace {
             self.input = "0".into();
             self.replace = false;
@@ -504,7 +559,9 @@ impl Conversion {
                 }
             }
             "." | "," if !self.input.contains('.') => self.input.push('.'),
-            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" if self.input.len() < 17 => {
+            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+                if self.input.bytes().filter(u8::is_ascii_digit).count() < 15 =>
+            {
                 if self.input == "0" || self.input == "-0" {
                     self.input.pop();
                 }
@@ -515,23 +572,103 @@ impl Conversion {
     }
 }
 
-fn rounded(n: f64, digits: i32) -> String {
+fn suggestions(
+    kind: Converter,
+    source: usize,
+    target: usize,
+    amount: f64,
+    signed: bool,
+) -> Vec<(String, &'static str)> {
+    let list = kind.units();
+    let mut choices: Vec<_> = list
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != source && *i != target)
+        .map(|(_, u)| {
+            (
+                list[source].convert(amount, *u),
+                units::abbreviation(u.name),
+            )
+        })
+        .collect();
+    choices.sort_by(|(a, _), (b, _)| {
+        a.abs()
+            .log10()
+            .abs()
+            .total_cmp(&b.abs().log10().abs())
+            .then_with(|| b.total_cmp(a))
+    });
+    if amount == 0. && kind == Converter::Power {
+        choices.reverse();
+    }
+    choices
+        .into_iter()
+        .filter_map(|(v, u)| {
+            let txt = fixed(
+                v,
+                if v.abs() < 100. {
+                    2
+                } else if v.abs() < 1000. {
+                    1
+                } else {
+                    0
+                },
+            );
+            (signed || txt != "0").then_some((txt, u))
+        })
+        .collect()
+}
+fn fixed(n: f64, places: usize) -> String {
+    let mut s = format!("{n:.places$}");
+    if s.contains('.') {
+        s.truncate(s.trim_end_matches('0').trim_end_matches('.').len());
+    }
+    if s == "-0" {
+        "0".into()
+    } else {
+        s
+    }
+}
+fn currency_amount(n: f64, code: &str) -> String {
+    let decimals = match code {
+        "JPY" | "KRW" | "VND" | "ISK" | "CLP" | "BIF" | "DJF" | "GNF" | "KMF" | "PYG" | "RWF"
+        | "UGX" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
+        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
+        _ => 2,
+    };
+    if n != 0. && n.abs() < 1. {
+        fixed(n, decimals.max(4 + (-n.abs().log10()) as usize))
+    } else {
+        fixed(n, decimals)
+    }
+}
+// Windows UnitConverter.cpp selects precision from the entered digits and integer part.
+fn converted_value(n: f64, input: &str) -> String {
     if n == 0. {
         return "0".into();
     }
-    let places = digits - 1 - n.abs().log10().floor() as i32;
-    if !(-12..=14).contains(&places) {
-        return format!("{n:.5e}");
+    if !(1e-14..1e15).contains(&n.abs()) {
+        return format!("{n:.6e}");
     }
-    let scale = 10f64.powi(places);
-    ((n * scale).round() / scale).to_string()
-}
-fn compact(n: f64) -> String {
-    if (0.000001..1.).contains(&n.abs()) {
-        ((n * 1e6).round() / 1e6).to_string()
+    let input = if input.contains('.') {
+        input.trim_end_matches('0')
     } else {
-        rounded(n, 6)
-    }
+        input
+    };
+    let count = input
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .count()
+        .clamp(7, 15);
+    let whole = 1 + n.abs().log10().max(0.) as usize;
+    fixed(
+        n,
+        if n.abs() < 1e-6 {
+            15
+        } else {
+            count.saturating_sub(whole)
+        },
+    )
 }
 fn unit_name(n: &str) -> &str {
     match (crate::russian(), n) {
@@ -562,6 +699,10 @@ fn combo(ui: &mut Ui, bounds: Rect, id: &str, index: &mut usize, names: &[&str])
 
 #[derive(Deserialize)]
 struct Rate {
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    symbol: String,
     quote: String,
     date: String,
     rate: f64,
@@ -588,7 +729,8 @@ impl CurrencyData {
         let context = ctx.clone();
         self.loading = Some(receiver);
         std::thread::spawn(move || {
-            let _ = sender.send(fetch_rates());
+            crate::Language::System.activate();
+            let _ = sender.send(windows_rates().map(Ok).unwrap_or_else(fetch_rates));
             context.request_repaint();
         });
     }
@@ -610,7 +752,7 @@ impl CurrencyData {
     }
 
     fn convert(&self, value: f64, source: usize, dest: usize) -> Option<f64> {
-        Some(value / self.rows.get(source)?.rate * self.rows.get(dest)?.rate)
+        Some(value * (self.rows.get(dest)?.rate / self.rows.get(source)?.rate))
     }
 
     fn rate_date(&self, source: usize, dest: usize) -> Option<&str> {
@@ -626,6 +768,70 @@ impl CurrencyData {
     }
 }
 
+// Read only the two public currency tables used by the current user's Calculator.
+fn windows_rates() -> Option<Vec<Rate>> {
+    #[derive(Deserialize)]
+    struct Quote {
+        #[serde(rename = "An")]
+        code: String,
+        #[serde(rename = "Rt")]
+        value: f64,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Currency {
+        country_name: String,
+        currency_name: String,
+        currency_code: String,
+        #[serde(default)]
+        currency_symbol: String,
+    }
+    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+        .join("Packages/Microsoft.WindowsCalculator_8wekyb3d8bbwe/LocalCache");
+    let path = dir.join("CURRENCY_CONVERTER_ALL_RATIOS_DATA.txt");
+    let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
+    let date = chrono::DateTime::<chrono::Local>::from(modified)
+        .format(if crate::russian() {
+            "%d.%m.%Y %H:%M"
+        } else {
+            "%-m/%-d/%Y %-I:%M %p"
+        })
+        .to_string();
+    let quotes: Vec<Quote> = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let metadata: Vec<Currency> = serde_json::from_slice(
+        &std::fs::read(dir.join("CURRENCY_CONVERTER_STATIC_DATA.txt")).ok()?,
+    )
+    .ok()?;
+    let mut rows = Vec::new();
+    for c in metadata {
+        if let Some(q) = quotes
+            .iter()
+            .find(|q| q.code == c.currency_code && q.value.is_finite() && q.value > 0.)
+        {
+            rows.push(Rate {
+                label: format!("{} - {}", c.country_name, c.currency_name),
+                symbol: c.currency_symbol,
+                quote: c.currency_code,
+                date: date.clone(),
+                rate: q.value,
+            });
+        }
+    }
+    rows.sort_by_key(|r| {
+        (
+            match r.quote.as_str() {
+                "USD" => 0,
+                "KZT" => 1,
+                _ => 2,
+            },
+            r.label.clone(),
+        )
+    });
+    if rows.len() < 2 || rows[0].quote != "USD" {
+        return None;
+    }
+    Some(rows)
+}
 fn fetch_rates() -> RateResult {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let agent = ureq::Agent::config_builder()
@@ -652,6 +858,8 @@ fn fetch_rates() -> RateResult {
     rows.insert(
         0,
         Rate {
+            label: String::new(),
+            symbol: String::new(),
             quote: "USD".into(),
             rate: 1.0,
             date: String::new(),
@@ -721,51 +929,95 @@ impl Dates {
                 );
                 ui.add_space(4.0);
                 calendar(ui, &mut self.from, "from");
-                ui.add_space(24.0);
-                let output = match self.mode {
-                    DateMode::Difference => {
-                        ui.label(
-                            RichText::new(tr("To"))
-                                .font(font(12.))
-                                .color(palette.secondary),
-                        );
-                        ui.add_space(4.0);
-                        calendar(ui, &mut self.to, "to");
-                        ui.add_space(25.0);
-                        ui.label(
-                            RichText::new(tr("Difference"))
-                                .font(font(12.))
-                                .color(palette.secondary),
-                        );
-                        describe_difference(self.from, self.to)
-                    }
-                    DateMode::Shift => {
-                        ui.horizontal(|ui| {
-                            ui.radio_value(&mut self.subtract, false, tr("Add"));
-                            ui.radio_value(&mut self.subtract, true, tr("Subtract"));
-                        });
-                        ui.horizontal(|ui| {
-                            for (i, name) in ["Years", "Months", "Days"].into_iter().enumerate() {
-                                ui.vertical(|ui| {
-                                    ui.label(tr(name));
-                                    ui.add(
-                                        egui::DragValue::new(&mut self.delta[i])
-                                            .range(0..=if i == 0 { 9999 } else { 36600 }),
+                ui.add_space(28.0);
+                let output =
+                    match self.mode {
+                        DateMode::Difference => {
+                            ui.label(
+                                RichText::new(tr("To"))
+                                    .font(font(12.))
+                                    .color(palette.secondary),
+                            );
+                            ui.add_space(4.0);
+                            calendar(ui, &mut self.to, "to");
+                            ui.add_space(29.0);
+                            ui.label(
+                                RichText::new(tr("Difference"))
+                                    .font(font(12.))
+                                    .color(palette.secondary),
+                            );
+                            describe_difference(self.from, self.to)
+                        }
+                        DateMode::Shift => {
+                            ui.add_space(5.);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().icon_width = 20.;
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(94., 26.),
+                                    egui::Layout::left_to_right(egui::Align::Center)
+                                        .with_cross_justify(true),
+                                    |ui| {
+                                        ui.radio_value(&mut self.subtract, false, tr("Add"));
+                                    },
+                                );
+                                ui.radio_value(&mut self.subtract, true, tr("Subtract"));
+                            });
+                            ui.add_space(28.);
+                            ui.columns(3, |columns| {
+                                for (i, (cell, name)) in columns
+                                    .iter_mut()
+                                    .zip(["Years", "Months", "Days"])
+                                    .enumerate()
+                                {
+                                    cell.label(
+                                        RichText::new(tr(name))
+                                            .font(font(12.))
+                                            .color(palette.secondary),
                                     );
-                                });
-                            }
-                        });
-                        ui.add_space(18.0);
-                        ui.label(
-                            RichText::new(tr("Date"))
-                                .font(font(12.))
-                                .color(palette.secondary),
-                        );
-                        shift_date(self.from, self.delta, self.subtract)
-                            .map(date_text)
-                            .unwrap_or_else(|| tr("Date out of range").into())
-                    }
-                };
+                                    cell.spacing_mut().interact_size.y = 32.;
+                                    cell.visuals_mut().widgets.inactive.weak_bg_fill =
+                                        palette.layered;
+                                    cell.spacing_mut().button_padding.x = 10.;
+                                    egui::ComboBox::from_id_salt(("duration", i))
+                                        .width(cell.available_width() - 7.)
+                                        .selected_text(self.delta[i].to_string())
+                                        .show_ui(cell, |ui| {
+                                            egui::ScrollArea::vertical()
+                                                .max_height(185.)
+                                                .show_rows(ui, 26., 1000, |ui, rows| {
+                                                    for n in rows {
+                                                        if ui
+                                                            .selectable_value(
+                                                                &mut self.delta[i],
+                                                                n as u32,
+                                                                n.to_string(),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            ui.close_menu();
+                                                        }
+                                                    }
+                                                });
+                                        });
+                                }
+                            });
+                            ui.add_space(31.);
+                            ui.label(
+                                RichText::new(tr("Date"))
+                                    .font(font(12.))
+                                    .color(palette.secondary),
+                            );
+                            shift_date(self.from, self.delta, self.subtract)
+                                .map(|d| {
+                                    if crate::russian() {
+                                        date_text(d)
+                                    } else {
+                                        d.format("%A, %B %-d, %Y").to_string()
+                                    }
+                                })
+                                .unwrap_or_else(|| tr("Date out of range").into())
+                        }
+                    };
                 ui.label(RichText::new(output).font(font(14.0)).color(palette.ink));
             },
         );
@@ -809,7 +1061,10 @@ fn calendar(ui: &mut Ui, date: &mut NaiveDate, id: &str) {
             let ru = crate::russian();
             ui.horizontal(|ui| {
                 if ui.small_button("<").clicked() {
-                    month = month.checked_sub_months(Months::new(1)).unwrap_or(month);
+                    month = month
+                        .checked_sub_months(Months::new(1))
+                        .filter(|d| d.year() >= 1601)
+                        .unwrap_or(month);
                 }
                 let names = [
                     "Январь",
@@ -832,13 +1087,16 @@ fn calendar(ui: &mut Ui, date: &mut NaiveDate, id: &str) {
                 });
                 let mut year = month.year();
                 if ui
-                    .add(egui::DragValue::new(&mut year).range(1..=9999))
+                    .add(egui::DragValue::new(&mut year).range(1601..=9999))
                     .changed()
                 {
                     month = month.with_year(year).unwrap_or(month);
                 }
                 if ui.small_button(">").clicked() {
-                    month = month.checked_add_months(Months::new(1)).unwrap_or(month);
+                    month = month
+                        .checked_add_months(Months::new(1))
+                        .filter(|d| d.year() <= 9999)
+                        .unwrap_or(month);
                 }
             });
             let weekdays = if ru {
@@ -890,13 +1148,22 @@ fn calendar(ui: &mut Ui, date: &mut NaiveDate, id: &str) {
 }
 
 fn shift_date(start: NaiveDate, delta: [u32; 3], subtract: bool) -> Option<NaiveDate> {
-    let months = Months::new(delta[0] * 12 + delta[1]);
+    let years = Months::new(delta[0].checked_mul(12)?);
+    let months = Months::new(delta[1]);
     let days = Days::new(u64::from(delta[2]));
+    // Match the order used by DateCalculationEngine when clamping month ends.
     if subtract {
-        start.checked_sub_months(months)?.checked_sub_days(days)
+        start
+            .checked_sub_days(days)?
+            .checked_sub_months(months)?
+            .checked_sub_months(years)
     } else {
-        start.checked_add_months(months)?.checked_add_days(days)
+        start
+            .checked_add_months(years)?
+            .checked_add_months(months)?
+            .checked_add_days(days)
     }
+    .filter(|d| (1601..=9999).contains(&d.year()))
 }
 
 fn describe_difference(from: NaiveDate, to: NaiveDate) -> String {
@@ -904,21 +1171,23 @@ fn describe_difference(from: NaiveDate, to: NaiveDate) -> String {
         return tr("Same dates").into();
     }
     let (start, end) = (from.min(to), from.max(to));
-    let mut months = ((end.year() - start.year()) * 12 + end.month() as i32 - start.month() as i32)
-        .max(0) as u32;
-    let mut anchor = start
-        .checked_add_months(Months::new(months))
-        .unwrap_or(start);
-    if anchor > end && months > 0 {
+    let mut years = (end.year() - start.year()) as u32;
+    let mut pivot = start.checked_add_months(Months::new(years * 12)).unwrap();
+    if pivot > end {
+        years -= 1;
+        pivot = start.checked_add_months(Months::new(years * 12)).unwrap();
+    }
+    let mut months =
+        ((end.year() - pivot.year()) * 12 + end.month() as i32 - pivot.month() as i32) as u32;
+    let mut anchor = pivot.checked_add_months(Months::new(months)).unwrap();
+    if anchor > end {
         months -= 1;
-        anchor = start
-            .checked_add_months(Months::new(months))
-            .unwrap_or(start);
+        anchor = pivot.checked_add_months(Months::new(months)).unwrap();
     }
     let remainder = (end - anchor).num_days() as u32;
     let display = [
-        (months / 12, "year"),
-        (months % 12, "month"),
+        (years, "year"),
+        (months, "month"),
         (remainder / 7, "week"),
         (remainder % 7, "day"),
     ]
@@ -928,7 +1197,11 @@ fn describe_difference(from: NaiveDate, to: NaiveDate) -> String {
     .collect::<Vec<_>>()
     .join(", ");
     let days = (end - start).num_days();
-    format!("{display}\n{}", duration(days as u32, "day"))
+    if days < 7 {
+        display
+    } else {
+        format!("{display}\n{}", duration(days as u32, "day"))
+    }
 }
 
 pub(super) fn format_value(value: f64) -> String {
@@ -999,11 +1272,15 @@ mod tests {
         let data = CurrencyData {
             rows: vec![
                 Rate {
+                    label: String::new(),
+                    symbol: String::new(),
                     quote: "EUR".into(),
                     date: "2026-12-10".into(),
                     rate: 0.8,
                 },
                 Rate {
+                    label: String::new(),
+                    symbol: String::new(),
                     quote: "GBP".into(),
                     date: "2026-12-11".into(),
                     rate: 0.7,
@@ -1013,5 +1290,117 @@ mod tests {
         };
         assert!((data.convert(100.0, 0, 1).unwrap() - 87.5).abs() < 1e-10);
         assert_eq!(data.rate_date(0, 1), Some("2026-12-10"));
+    }
+
+    #[test]
+    fn all_unit_pairs_round_trip() {
+        let mut pairs = 0;
+        for kind in &Converter::ALL[1..] {
+            let units = kind.units();
+            let (i, j) = kind.default_units();
+            assert!(i != j && i < units.len() && j < units.len());
+            println!(
+                "{}: {} units, {} pairs",
+                kind.title(),
+                units.len(),
+                units.len().pow(2)
+            );
+            for from in units {
+                for to in units {
+                    pairs += 1;
+                    for x in [0., 0.000001, 1., 7., 12345.678, 1e10] {
+                        let converted = from.convert(x, *to);
+                        let back = to.convert(converted, *from);
+                        assert!(
+                            (x - back).abs() < 1e-11 * x.max(1.),
+                            "{} {} {x}",
+                            from.name,
+                            to.name
+                        );
+                        assert!(!converted_value(converted, &x.to_string()).is_empty());
+                    }
+                }
+            }
+        }
+        println!("unit pairs={pairs}");
+    }
+    #[test]
+    #[ignore = "requires the installed Calculator currency tables"]
+    fn installed_currency_pairs() {
+        let rows = windows_rates().expect("missing Windows rates");
+        let n = rows.len();
+        let data = CurrencyData {
+            rows,
+            ..Default::default()
+        };
+        let codes = data
+            .rows
+            .iter()
+            .map(|r| &r.quote)
+            .collect::<std::collections::HashSet<_>>();
+        println!(
+            "Windows currency entries={n}, codes={}, ordered pairs={}",
+            codes.len(),
+            n * n
+        );
+        for a in 0..n {
+            for b in 0..n {
+                for amount in [0., 0.01, 1., 7., 10000.] {
+                    let v = data.convert(amount, a, b).unwrap();
+                    assert!(v.is_finite());
+                    let back = data.convert(v, b, a).unwrap();
+                    assert!((amount - back).abs() < 1e-12 * amount.max(1.));
+                }
+            }
+        }
+    }
+    #[test]
+    fn reference_dates_and_time() {
+        let suggestions = suggestions(Converter::Time, 4, 3, 1., false);
+        assert_eq!(
+            &suggestions[..3],
+            &[
+                ("0.04".into(), "d"),
+                ("0.01".into(), "wk"),
+                ("3600".into(), "s")
+            ]
+        );
+        let d = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        assert_eq!(
+            shift_date(d(2024, 2, 29), [1, 1, 0], false),
+            Some(d(2025, 3, 28))
+        );
+        assert_eq!(
+            shift_date(d(2007, 3, 10), [0, 1, 10], true),
+            Some(d(2007, 1, 28))
+        );
+        assert_eq!(
+            shift_date(d(2008, 3, 31), [0, 1, 10], false),
+            Some(d(2008, 5, 10))
+        );
+        assert_eq!(shift_date(d(9999, 12, 30), [0, 0, 2], false), None);
+        assert_eq!(shift_date(d(1601, 1, 1), [0, 0, 2], true), None);
+        assert_eq!(
+            shift_date(d(2008, 1, 31), [0, 1, 10], false),
+            Some(d(2008, 3, 10))
+        );
+        assert_eq!(
+            shift_date(d(2008, 3, 10), [0, 1, 10], true),
+            Some(d(2008, 1, 29))
+        );
+        assert_eq!(
+            describe_difference(d(2008, 2, 29), d(2008, 3, 31)),
+            "1 month, 2 days\n31 days"
+        );
+        assert_eq!(describe_difference(d(2024, 2, 29), d(2024, 3, 1)), "1 day");
+        for (i, seconds) in [1e-6, 1e-3, 1., 60., 3600., 86400., 604800., 31557600.]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(units::TIME[i].convert(1., units::TIME[2]), seconds);
+        }
+        assert_eq!(converted_value(1f64.to_radians(), "1"), "0.017453");
+        assert_eq!(converted_value(1. / 3., "1"), "0.333333");
+        assert_eq!(converted_value(1.23456789, "1.23456789"), "1.23456789");
     }
 }

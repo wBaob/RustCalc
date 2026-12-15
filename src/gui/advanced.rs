@@ -49,9 +49,35 @@ impl Angle {
 fn functions(angle: Angle) -> Context<'static> {
     let mut context = Context::new();
     let ratio = angle.ratio();
-    context.func("sin", move |x| (x * ratio).sin());
-    context.func("cos", move |x| (x * ratio).cos());
-    context.func("tan", move |x| (x * ratio).tan());
+    // Avoid residuals at exact multiples of a quarter turn.
+    let quarter = match angle {
+        Angle::Degrees => 90.,
+        Angle::Gradians => 100.,
+        Angle::Radians => PI / 2.,
+    };
+    let sin = move |x: f64| {
+        if x % (2. * quarter) == 0. {
+            0.
+        } else {
+            (x * ratio).sin()
+        }
+    };
+    let cos = move |x: f64| {
+        if x.abs() % (2. * quarter) == quarter {
+            0.
+        } else {
+            (x * ratio).cos()
+        }
+    };
+    context.func("sin", sin);
+    context.func("cos", cos);
+    context.func("tan", move |x| {
+        if cos(x) == 0. {
+            f64::NAN
+        } else {
+            sin(x) / cos(x)
+        }
+    });
     context.func("asin", move |x| x.asin() / ratio);
     context.func("acos", move |x| x.acos() / ratio);
     context.func("atan", move |x| x.atan() / ratio);
@@ -61,9 +87,9 @@ fn functions(angle: Angle) -> Context<'static> {
     context.func("asinh", f64::asinh);
     context.func("acosh", f64::acosh);
     context.func("atanh", f64::atanh);
-    context.func("sec", move |x| (x * ratio).cos().recip());
-    context.func("csc", move |x| (x * ratio).sin().recip());
-    context.func("cot", move |x| (x * ratio).tan().recip());
+    context.func("sec", move |x| cos(x).recip());
+    context.func("csc", move |x| sin(x).recip());
+    context.func("cot", move |x| cos(x) / sin(x));
     context.func("asec", move |x| x.recip().acos() / ratio);
     context.func("acsc", move |x| x.recip().asin() / ratio);
     context.func("acot", move |x| 1.0_f64.atan2(x) / ratio);
@@ -79,6 +105,16 @@ fn functions(angle: Angle) -> Context<'static> {
     context.func("ceil", f64::ceil);
     context.func("trunc", f64::trunc);
     context.func("frac", f64::fract);
+    context.func("dms", |x| {
+        let a = x.abs();
+        let m = a.fract() * 60.;
+        (a.floor() + m.floor() / 100. + m.fract() * 60. / 10000.).copysign(x)
+    });
+    context.func("degrees", |x| {
+        let a = x.abs();
+        let m = (a.fract() * 100. * 1e10).round() / 1e10;
+        (a.floor() + m.floor() / 60. + m.fract() * 100. / 3600.).copysign(x)
+    });
     context.func("fact", |x| {
         if (0.0..=170.0).contains(&x) && x.fract() == 0.0 {
             (1..=x as u32).map(f64::from).product()
