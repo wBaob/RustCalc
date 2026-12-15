@@ -16,7 +16,7 @@ use std::sync::Arc;
 const ICON_MENU: &str = "\u{e700}";
 const ICON_HISTORY: &str = "\u{e81c}";
 const ICON_COMPACT: &str = "\u{ee49}";
-const INIT_SIZE: Vec2 = Vec2::new(320.0, 500.0);
+const INIT_SIZE: Vec2 = Vec2::new(332.0, 532.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Page {
@@ -72,16 +72,16 @@ impl Palette {
     fn new(dark: bool) -> Self {
         if dark {
             Self {
-                bg: Color32::from_gray(31),
+                bg: Color32::from_gray(32),
                 layered: Color32::from_gray(43),
                 button: Color32::from_gray(50),
                 number: Color32::from_gray(59),
                 motion: Color32::from_gray(69),
-                accent: Color32::from_rgb(76, 194, 241),
+                accent: Color32::from_rgb(76, 194, 255),
                 accent_hover: Color32::from_rgb(60, 168, 212),
                 ink: Color32::WHITE,
                 secondary: Color32::from_gray(195),
-                muted: Color32::from_gray(114),
+                muted: Color32::from_gray(125),
                 border: Color32::from_gray(48),
                 on_accent: Color32::from_gray(16),
             }
@@ -113,6 +113,7 @@ enum Panel {
 #[derive(Default)]
 struct App {
     language: Language,
+    title_icon: Option<egui::TextureHandle>,
     save_failed: bool,
     standard: Calculator,
     modes: Modes,
@@ -264,7 +265,7 @@ impl App {
         if self.page == Page::Settings {
             if control(
                 ui,
-                rect(left + 3.0, top + 5.0, 40.0, 40.0),
+                rect(left + 4.0, top + 5.0, 40.0, 40.0),
                 glyph("\u{e72b}", "Back", 16.0),
                 Tone::Clear,
                 palette,
@@ -274,8 +275,8 @@ impl App {
         } else if !self.pinned
             && control(
                 ui,
-                rect(left + 3.0, top + 5.0, 40.0, 40.0),
-                glyph(ICON_MENU, "Open navigation", 16.0),
+                rect(left + 4.0, top + 5.0, 40.0, 40.0),
+                glyph(ICON_MENU, "Open navigation", 14.0),
                 Tone::Clear,
                 palette,
             )
@@ -288,7 +289,7 @@ impl App {
                 ui,
                 rect(
                     left + 47.0,
-                    top + 5.0,
+                    top + 2.0,
                     (right - left - 54.0).max(200.0),
                     40.0,
                 ),
@@ -307,7 +308,7 @@ impl App {
             };
             if control(
                 ui,
-                rect(pin_x, top + 5.0, 38.0, 40.0),
+                rect(pin_x, top + 6.0, 38.0, 40.0),
                 glyph(
                     ICON_COMPACT,
                     if self.pinned {
@@ -326,7 +327,7 @@ impl App {
                 && !docked
                 && control(
                     ui,
-                    rect(right - 43.0, top + 5.0, 38.0, 40.0),
+                    rect(right - 43.0, top + 6.0, 38.0, 40.0),
                     glyph(ICON_HISTORY, "History", 16.0),
                     Tone::Clear,
                     palette,
@@ -348,7 +349,7 @@ impl App {
         let keypad_top = if self.pinned {
             bounds.top() + 80.0
         } else {
-            bounds.top() + (bounds.height() * 0.36).max(174.0)
+            bounds.top() + (bounds.height() * 0.362).max(174.0)
         };
         let memory_height = if self.pinned { 0.0 } else { 32.0 };
         let lhs = bounds.left() + 4.0;
@@ -362,11 +363,11 @@ impl App {
             Align2::RIGHT_CENTER,
         );
         let display = group_number(&self.standard.display().replace(',', "."));
-        let display_width = bounds.width() - 19.0;
+        let display_width = bounds.width() - 20.0;
         let display_height = (keypad_top - memory_height - display_top - 1.0).max(25.0);
         let display_size = (display_width / (display.chars().count().max(1) as f32 * 0.56))
             .clamp(17.0, if self.pinned { 31.0 } else { 46.0 });
-        let display_box = rect(lhs + 3.0, display_top - 3.0, display_width, display_height);
+        let display_box = rect(lhs + 3.0, display_top - 6.0, display_width, display_height);
         label(
             ui,
             display_box,
@@ -711,6 +712,106 @@ impl App {
 }
 
 impl App {
+    fn title_bar(&mut self, ui: &mut Ui, area: Rect, p: Palette) {
+        let ctx = ui.ctx().clone();
+        let w = area.width();
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let icon = self.title_icon.get_or_insert_with(|| {
+            let img = app_icon(16).into_rgba8();
+            ctx.load_texture(
+                "app icon",
+                egui::ColorImage::from_rgba_unmultiplied([16, 16], &img),
+                Default::default(),
+            )
+        });
+        ui.painter().image(
+            icon.id(),
+            rect(19., 9., 16., 16.),
+            rect(0., 0., 1., 1.),
+            Color32::WHITE,
+        );
+        label(
+            ui,
+            rect(49., 1., w - 186., 32.),
+            "Calculator",
+            font(12.),
+            p.ink,
+            Align2::LEFT_CENTER,
+        );
+        let drag = ui.interact(
+            rect(0., 0., w - 138., 32.),
+            Id::new("caption"),
+            Sense::click_and_drag(),
+        );
+        if drag.double_clicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+        } else if drag.drag_started() {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        for (i, (symbol, cmd)) in [
+            ("\u{e921}", ViewportCommand::Minimized(true)),
+            (
+                if maximized { "\u{e923}" } else { "\u{e922}" },
+                ViewportCommand::Maximized(!maximized),
+            ),
+            ("\u{e8bb}", ViewportCommand::Close),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let b = rect(w - 137. + 46. * i as f32, 1., 46., 32.);
+            let r = ui.interact(b, Id::new(("window", i)), Sense::click());
+            let close = i == 2 && r.hovered();
+            if r.hovered() {
+                ui.painter().rect_filled(
+                    b,
+                    0.,
+                    if close {
+                        Color32::from_rgb(196, 43, 28)
+                    } else {
+                        p.motion
+                    },
+                );
+            }
+            ui.painter().text(
+                b.center(),
+                Align2::CENTER_CENTER,
+                symbol,
+                icon_font(10.),
+                if close { Color32::WHITE } else { p.ink },
+            );
+            if r.clicked() {
+                ctx.send_viewport_cmd(cmd);
+            }
+        }
+        if !maximized {
+            use egui::ResizeDirection::*;
+            let h = area.height();
+            for (dir, b) in [
+                (North, rect(5., 0., w - 10., 4.)),
+                (South, rect(5., h - 4., w - 10., 4.)),
+                (West, rect(0., 5., 4., h - 10.)),
+                (East, rect(w - 4., 5., 4., h - 10.)),
+                (NorthWest, rect(0., 0., 5., 5.)),
+                (NorthEast, rect(w - 5., 0., 5., 5.)),
+                (SouthWest, rect(0., h - 5., 5., 5.)),
+                (SouthEast, rect(w - 5., h - 5., 5., 5.)),
+            ] {
+                let r = ui
+                    .interact(b, Id::new(("resize", dir as u8)), Sense::drag())
+                    .on_hover_cursor(match dir {
+                        North | South => egui::CursorIcon::ResizeVertical,
+                        West | East => egui::CursorIcon::ResizeHorizontal,
+                        NorthWest | SouthEast => egui::CursorIcon::ResizeNwSe,
+                        _ => egui::CursorIcon::ResizeNeSw,
+                    });
+                if r.drag_started() {
+                    ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
+                }
+            }
+        }
+    }
+
     fn render(&mut self, ctx: &Context) {
         self.language.activate();
         let dark = self.theme_is_dark(ctx);
@@ -732,7 +833,11 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(palette.bg))
             .show(ctx, |ui| {
-                let bounds = ui.max_rect();
+                let mut bounds = ui.max_rect().shrink(1.0);
+                {
+                    self.title_bar(ui, bounds, palette);
+                    bounds.min.y += 32.0;
+                }
                 let docked = self.page == Page::Standard && bounds.width() >= 620.0 && !self.pinned;
                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
                 if self.page == Page::Standard {
@@ -754,7 +859,7 @@ impl App {
                         self.panel(
                             ui,
                             Rect::from_min_max(
-                                Pos2::new(bounds.left(), bounds.top() + bounds.height() * 0.36),
+                                Pos2::new(bounds.left(), bounds.top() + bounds.height() * 0.362),
                                 bounds.max,
                             ),
                             palette,
@@ -811,13 +916,13 @@ fn keypad() -> [(Face<'static>, Action, Tone); 24] {
     use Action::*;
     use Tone::{Accent, Fill, Number};
     [
-        (glyph("\u{e94c}", "Percent", 16.0), Percent, Fill),
+        (glyph("\u{e94c}", "Percent", 14.0), Percent, Fill),
         (caption("CE", "Clear entry", 14.0), ClearEntry, Fill),
         (caption("C", "Clear", 14.0), Clear, Fill),
-        (glyph("\u{e94f}", "Backspace", 16.0), Backspace, Fill),
-        (glyph("\u{f7c9}", "Reciprocal", 16.0), Inverse, Fill),
-        (glyph("\u{f7c8}", "Square", 16.0), Square, Fill),
-        (glyph("\u{f899}", "Square root", 16.0), Root, Fill),
+        (glyph("\u{e94f}", "Backspace", 14.0), Backspace, Fill),
+        (glyph("\u{f7c9}", "Reciprocal", 14.0), Inverse, Fill),
+        (glyph("\u{f7c8}", "Square", 14.0), Square, Fill),
+        (glyph("\u{f899}", "Square root", 14.0), Root, Fill),
         (
             glyph("\u{e94a}", "Divide", 16.0),
             Binary(Operator::Divide),
@@ -843,10 +948,10 @@ fn keypad() -> [(Face<'static>, Action, Tone); 24] {
         (caption("2", "2", 18.0), Digit('2'), Number),
         (caption("3", "3", 18.0), Digit('3'), Number),
         (glyph("\u{e948}", "Add", 16.0), Binary(Operator::Add), Fill),
-        (glyph("\u{f898}", "Change sign", 16.0), Negate, Number),
+        (glyph("\u{f898}", "Change sign", 14.0), Negate, Number),
         (caption("0", "0", 18.0), Digit('0'), Number),
         (caption(".", "Decimal separator", 18.0), Decimal, Number),
-        (glyph("\u{e94e}", "Equals", 16.0), Equals, Accent),
+        (glyph("\u{e94e}", "Equals", 14.0), Equals, Accent),
     ]
 }
 
@@ -924,7 +1029,7 @@ fn control(ui: &mut Ui, bounds: Rect, face: Face<'_>, tone: Tone, palette: Palet
             egui::Stroke::NONE
         };
         ui.painter()
-            .rect(bounds, 5.0, fill, border, egui::StrokeKind::Inside);
+            .rect(bounds, 4.0, fill, border, egui::StrokeKind::Inside);
         let color = match tone {
             Tone::Accent => palette.on_accent,
             Tone::Disabled => palette.muted,
@@ -947,7 +1052,15 @@ fn control(ui: &mut Ui, bounds: Rect, face: Face<'_>, tone: Tone, palette: Palet
             );
         } else {
             ui.painter().text(
-                bounds.center(),
+                bounds.center()
+                    + Vec2::new(
+                        0.0,
+                        if face.size == 18.0 || matches!(tone, Tone::Fill) && face.icon {
+                            1.0
+                        } else {
+                            0.0
+                        },
+                    ),
                 Align2::CENTER_CENTER,
                 face.text,
                 if face.icon {
@@ -1079,16 +1192,80 @@ fn configure_fonts(ctx: &Context) {
     ctx.set_fonts(fonts);
 }
 
+#[cfg(windows)]
+fn installed_icon(size: u32) -> Option<image::DynamicImage> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetPackagesByPackageFamily(
+            family: *const u16,
+            count: *mut u32,
+            names: *mut *mut u16,
+            len: *mut u32,
+            buf: *mut u16,
+        ) -> u32;
+        fn GetPackagePathByFullName(name: *const u16, len: *mut u32, path: *mut u16) -> u32;
+    }
+    let family: Vec<_> = "Microsoft.WindowsCalculator_8wekyb3d8bbwe\0"
+        .encode_utf16()
+        .collect();
+    let mut names = [std::ptr::null_mut(); 16];
+    let mut buf = [0u16; 4096];
+    let mut count = names.len() as u32;
+    let mut len = buf.len() as u32;
+    // The returned names point into buf, which stays alive through the path lookup.
+    if unsafe {
+        GetPackagesByPackageFamily(
+            family.as_ptr(),
+            &mut count,
+            names.as_mut_ptr(),
+            &mut len,
+            buf.as_mut_ptr(),
+        )
+    } != 0
+    {
+        return None;
+    }
+    for name in names.into_iter().take(count as usize) {
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        if unsafe { GetPackagePathByFullName(name, &mut len, path.as_mut_ptr()) } == 0 {
+            let root = String::from_utf16_lossy(&path[..len as usize - 1]);
+            let file =
+                format!("{root}/Assets/CalculatorAppList.targetsize-{size}_altform-unplated.png");
+            if let Ok(img) = image::open(file) {
+                if img.width() == size && img.height() == size {
+                    return Some(img);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn app_icon(size: u32) -> image::DynamicImage {
+    #[cfg(windows)]
+    if let Some(icon) = installed_icon(size) {
+        return icon;
+    }
+    let fallback: &[u8] = if size == 16 {
+        include_bytes!("assets/icon16.png")
+    } else {
+        include_bytes!("assets/icon32.png")
+    };
+    image::load_from_memory(fallback).unwrap()
+}
+
 fn main() -> eframe::Result {
     let language = Language::load();
     language.activate();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_decorations(false)
             .with_title(tr("Calculator"))
             .with_inner_size(INIT_SIZE)
             .with_min_inner_size(INIT_SIZE)
             .with_icon(egui::IconData {
-                rgba: include_bytes!("assets/calculator-icon.rgba").to_vec(),
+                rgba: app_icon(32).into_rgba8().into_raw(),
                 width: 32,
                 height: 32,
             }),
@@ -1098,6 +1275,27 @@ fn main() -> eframe::Result {
         "Calculator",
         options,
         Box::new(move |creation| {
+            #[cfg(windows)]
+            {
+                use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                #[link(name = "dwmapi.dll", kind = "raw-dylib")]
+                extern "system" {
+                    fn DwmSetWindowAttribute(
+                        hwnd: isize,
+                        attribute: u32,
+                        data: *const u32,
+                        size: u32,
+                    ) -> i32;
+                }
+                if let Ok(handle) = creation.window_handle() {
+                    if let RawWindowHandle::Win32(win) = handle.as_raw() {
+                        // DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.
+                        unsafe {
+                            DwmSetWindowAttribute(win.hwnd.get(), 33, &2, 4);
+                        }
+                    }
+                }
+            }
             configure_fonts(&creation.egui_ctx);
             Ok(Box::new(App {
                 language,
@@ -1129,10 +1327,10 @@ mod desktop_tests {
         let mut app = App::default();
         frame(&ctx, &mut app, vec![]);
         for (x, y) in [
-            (121.0, 419.0),
-            (277.0, 419.0),
-            (199.0, 419.0),
-            (277.0, 474.0),
+            (121.0, 449.0),
+            (277.0, 449.0),
+            (199.0, 449.0),
+            (277.0, 502.0),
         ] {
             let pos = Pos2::new(x, y);
             for pressed in [true, false] {

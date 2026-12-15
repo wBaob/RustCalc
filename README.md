@@ -4,7 +4,7 @@
 
 ## English
 
-Open **calculator-win11-rust-2.1.exe** on Windows x64. No Rust installation is needed to run the executable.
+Open **calculator-win11-rust-2.2.exe** on Windows x64. No Rust installation is needed to run the executable.
 
 ### Language
 
@@ -44,7 +44,7 @@ Icons, unit labels, conversion factors and navigation glyphs are adapted from [M
 
 ## Русский
 
-Откройте **calculator-win11-rust-2.1.exe** в Windows x64. Для запуска готовой программы установка Rust не требуется.
+Откройте **calculator-win11-rust-2.2.exe** в Windows x64. Для запуска готовой программы установка Rust не требуется.
 
 ### Язык
 

@@ -1,6 +1,6 @@
 [package]
 name = "calculator"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 description = "A graphical calculator for Windows and a command-line expression calculator"
 default-run = "calculator"
@@ -11,7 +11,7 @@ path = "src/gui/main.rs"
 required-features = ["gui"]
 
 [features]
-gui = ["dep:eframe", "dep:chrono", "dep:meval", "dep:serde", "dep:ureq"]
+gui = ["dep:raw-window-handle", "dep:image", "dep:eframe", "dep:chrono", "dep:meval", "dep:serde", "dep:ureq"]
 
 [dependencies.chrono]
 version = "0.4"
@@ -37,3 +37,13 @@ version = "0.31.1"
 optional = true
 default-features = false
 features = ["accesskit", "default_fonts", "glow"]
+
+[dependencies.image]
+version = "0.25"
+default-features = false
+features = ["png"]
+optional = true
+
+[dependencies.raw-window-handle]
+version = "0.6"
+optional = true
