@@ -4,11 +4,11 @@
 
 ## English
 
-Open **calculator-win11-rust-2.3.exe** on Windows x64. No Rust installation is needed to run the executable.
+Open **calculator-win11-rust-2.4.exe** on Windows x64. No Rust installation is needed to run the executable.
 
 ### Language
 
-The first launch follows your Windows display language. Russian selects the Russian interface. English and other languages select English. Open **☰ → Settings → Language** to switch immediately between **English**, **Русский** and **Use system setting**. The choice is saved in `%LOCALAPPDATA%\RustExpressionCalculator\language.txt`. The system option checks Windows again on launch.
+The app follows the Windows display language automatically. Russian selects Russian. All other languages use English. Restart the app after changing the Windows display language. Earlier manual language selections are ignored.
 
 ### Calculator modes
 
@@ -20,7 +20,7 @@ The first launch follows your Windows display language. Russian selects the Russ
 | Alt+4 | Programmer | Select HEX, DEC, OCT or BIN. Change word size or toggle bits. |
 | Alt+5 | Date calculation | Compare two dates or add and subtract years, months and days. |
 
-The default window measures 322 × 509 at 100% scale. Click either converter amount to change the direction. The menu also includes 13 converters. Currency uses [Frankfurter](https://frankfurter.dev/) and needs internet access to load reference rates. The conversion amount stays on your PC.
+The default window measures 320 × 500 at 100% scale. Click either converter amount to change the direction. The menu also includes 13 converters. Currency uses [Frankfurter](https://frankfurter.dev/) and needs internet access to load reference rates. The conversion amount stays on your PC.
 
 In Standard, Enter evaluates, Esc resets, Delete clears the current entry, Backspace removes a digit and F9 changes the sign. Ctrl+C and Ctrl+V copy and paste numbers. MS stores a value, MR recalls it and MC clears memory. The history icon opens recent calculations. The pin button keeps the calculator above other windows.
 
@@ -44,11 +44,11 @@ Icons, unit labels, conversion factors and navigation glyphs are adapted from [M
 
 ## Русский
 
-Откройте **calculator-win11-rust-2.3.exe** в Windows x64. Для запуска готовой программы установка Rust не требуется.
+Откройте **calculator-win11-rust-2.4.exe** в Windows x64. Для запуска готовой программы установка Rust не требуется.
 
 ### Язык
 
-При первом запуске приложение использует язык интерфейса Windows. Для русской системы выбирается русский, для английской и остальных — английский. Откройте **☰ → Параметры → Язык** и выберите **Русский**, **English** или **Как в Windows**. Интерфейс переключится сразу. Выбор сохраняется в `%LOCALAPPDATA%\RustExpressionCalculator\language.txt`. В системном режиме язык Windows проверяется при запуске.
+Калькулятор автоматически использует язык интерфейса Windows. Для русской системы включается русский, для остальных языков — английский. После смены языка Windows перезапустите приложение. Ранее сохранённый выбор языка игнорируется.
 
 ### Режимы калькулятора
 
@@ -60,7 +60,7 @@ Icons, unit labels, conversion factors and navigation glyphs are adapted from [M
 | Alt+4 | Программист | Выберите HEX, DEC, OCT или BIN. Можно менять разрядность и переключать биты. |
 | Alt+5 | Вычисление даты | Сравните две даты или прибавьте и вычтите годы, месяцы и дни. |
 
-При масштабе 100% размер окна по умолчанию составляет 322 × 509. Чтобы изменить направление пересчёта, нажмите на нужное число. В меню есть 13 конвертеров. Для загрузки справочных курсов валют с [Frankfurter](https://frankfurter.dev/) нужен интернет. Сумма конвертации остаётся на компьютере.
+При масштабе 100% размер окна по умолчанию составляет 320 × 500. Чтобы изменить направление пересчёта, нажмите на нужное число. В меню есть 13 конвертеров. Для загрузки справочных курсов валют с [Frankfurter](https://frankfurter.dev/) нужен интернет. Сумма конвертации остаётся на компьютере.
 
 В обычном режиме Enter вычисляет результат, Esc сбрасывает вычисление, Delete очищает ввод, Backspace удаляет цифру, F9 меняет знак. Ctrl+C и Ctrl+V копируют и вставляют числа. MS сохраняет значение, MR вызывает его, MC очищает память. Значок журнала открывает недавние вычисления. Кнопка закрепления оставляет калькулятор поверх других окон.
 

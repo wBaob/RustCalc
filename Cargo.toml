@@ -1,6 +1,6 @@
 [package]
 name = "calculator"
-version = "2.3.0"
+version = "2.4.0"
 edition = "2021"
 description = "A graphical calculator for Windows and a command-line expression calculator"
 default-run = "calculator"

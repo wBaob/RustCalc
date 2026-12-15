@@ -16,7 +16,7 @@ use std::sync::Arc;
 const ICON_MENU: &str = "\u{e700}";
 const ICON_HISTORY: &str = "\u{e81c}";
 const ICON_COMPACT: &str = "\u{ee49}";
-const INIT_SIZE: Vec2 = Vec2::new(322.0, 509.0);
+const INIT_SIZE: Vec2 = Vec2::new(320.0, 500.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Page {
@@ -112,9 +112,7 @@ enum Panel {
 
 #[derive(Default)]
 struct App {
-    language: Language,
     title_icon: Option<egui::TextureHandle>,
-    save_failed: bool,
     theme_open: bool,
     about_open: bool,
     theme_error: bool,
@@ -365,7 +363,7 @@ impl App {
         let keypad_top = if self.pinned {
             bounds.top() + 80.0
         } else {
-            bounds.top() + (bounds.height() * 0.363).max(173.0)
+            bounds.top() + (bounds.height() * 0.363).max(170.0)
         };
         let memory_height = if self.pinned { 0.0 } else { 32.0 };
         let lhs = bounds.left() + 4.0;
@@ -594,12 +592,13 @@ impl App {
                     self.menu = false;
                 }
                 let items_rect = Rect::from_min_max(
-                    Pos2::new(area.left() + 4.0, area.top() + 53.0),
-                    Pos2::new(area.right() - 4.0, area.bottom() - 53.0),
+                    Pos2::new(area.left() + 4.0, area.top() + 48.0),
+                    Pos2::new(area.right() - 1.0, area.bottom() - 54.0),
                 );
                 ui.scope_builder(egui::UiBuilder::new().max_rect(items_rect), |ui| {
                     ui.set_clip_rect(items_rect);
-                    egui::ScrollArea::vertical()
+                    let mut out = egui::ScrollArea::vertical()
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .auto_shrink([false, false])
                         .max_height(items_rect.height())
                         .show(ui, |ui| {
@@ -629,8 +628,83 @@ impl App {
                                 self.nav_entry(ui, Page::Convert(kind), kind.icon(), palette);
                             }
                         });
+                    let limit = (out.content_size.y - items_rect.height()).max(0.);
+                    if limit > 0. {
+                        let rail = rect(
+                            area.right() - 12.,
+                            items_rect.top(),
+                            11.,
+                            items_rect.height(),
+                        );
+                        let r = ui.interact(rail, out.id.with("scroll"), Sense::click_and_drag());
+                        let wide = r.hovered() || r.is_pointer_button_down_on();
+                        let track = rail.shrink2(Vec2::new(0., 24.));
+                        let length =
+                            (track.height() * items_rect.height() / out.content_size.y).max(20.);
+                        let travel = track.height() - length;
+                        let y = track.top() + travel * out.state.offset.y / limit;
+                        let x = if wide {
+                            area.right() - 7.
+                        } else {
+                            area.right() - 4.
+                        };
+                        let gray = if palette.bg.r() < 128 { 158 } else { 106 };
+                        let ink = Color32::from_gray(gray);
+                        let width = if wide { 6. } else { 2. };
+                        ui.painter().rect_filled(
+                            rect(x - width / 2., y, width, length),
+                            width / 2.,
+                            ink,
+                        );
+                        if wide {
+                            for (cy, dir) in [(rail.top() + 16., -1.), (rail.bottom() - 16., 1.)] {
+                                let tri = vec![
+                                    Pos2::new(x - 4., cy - 2.5 * dir),
+                                    Pos2::new(x + 4., cy - 2.5 * dir),
+                                    Pos2::new(x, cy + 2.5 * dir),
+                                ];
+                                ui.painter().add(egui::Shape::convex_polygon(
+                                    tri,
+                                    ink,
+                                    egui::Stroke::NONE,
+                                ));
+                            }
+                        }
+                        let mut delta = 0.;
+                        if r.dragged() {
+                            delta = r.drag_delta().y * limit / travel;
+                        }
+                        if r.clicked() {
+                            if let Some(pos) = r.interact_pointer_pos() {
+                                delta = if pos.y < track.top() {
+                                    -40.
+                                } else if pos.y > track.bottom() {
+                                    40.
+                                } else if pos.y < y {
+                                    -items_rect.height()
+                                } else if pos.y > y + length {
+                                    items_rect.height()
+                                } else {
+                                    0.
+                                };
+                            }
+                        }
+                        if delta != 0. {
+                            out.state.offset.y = (out.state.offset.y + delta).clamp(0., limit);
+                            out.state.store(ctx, out.id);
+                            ctx.request_repaint();
+                        }
+                    }
                 });
-                let settings = rect(area.left() + 4.0, area.bottom() - 45.0, width - 8.0, 39.0);
+                ui.painter().hline(
+                    area.x_range(),
+                    area.bottom() - 54.,
+                    egui::Stroke::new(
+                        1_f32,
+                        Color32::from_gray(if palette.bg.r() < 128 { 62 } else { 212 }),
+                    ),
+                );
+                let settings = rect(area.left() + 4.0, area.bottom() - 43.0, width - 8.0, 39.0);
                 if control(
                     ui,
                     settings,
@@ -652,7 +726,7 @@ impl App {
     }
 
     fn nav_entry(&mut self, ui: &mut Ui, page: Page, code: &str, palette: Palette) {
-        let size = Vec2::new(ui.available_width(), 38.0);
+        let size = Vec2::new(ui.available_width() - 8., 37.0);
         let (bounds, _) = ui.allocate_exact_size(size, Sense::hover());
         let selected = self.page == page;
         if control(
@@ -676,43 +750,59 @@ impl App {
     fn settings(&mut self, ui: &mut Ui) {
         let p = Palette::new(self.theme_is_dark(ui.ctx()));
         ui.visuals_mut().override_text_color = Some(p.ink);
-        ui.add_space(8.);
+        ui.add_space(10.);
         let heading = |ui: &mut Ui, name: &str| {
             ui.label(RichText::new(tr(name)).font(semibold(14.)));
             ui.add_space(5.);
         };
-        let card = |ui: &mut Ui, title: &str, detail: &str, open: &mut bool| {
-            let (r, resp) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 68.), Sense::click());
-            ui.painter()
-                .rect_filled(r, 4., if resp.hovered() { p.button } else { p.layered });
-            label(
-                ui,
-                rect(r.left() + 16., r.top() + 13., r.width() - 52., 21.),
-                title,
-                font(14.),
-                p.ink,
-                Align2::LEFT_CENTER,
-            );
-            label(
-                ui,
-                rect(r.left() + 16., r.top() + 34., r.width() - 36., 19.),
-                detail,
-                font(12.),
-                p.secondary,
-                Align2::LEFT_CENTER,
-            );
-            ui.painter().text(
-                r.right_center() - Vec2::new(23., 0.),
-                Align2::CENTER_CENTER,
-                if *open { "\u{e70e}" } else { "\u{e70d}" },
-                icon_font(12.),
-                p.ink,
-            );
-            if resp.clicked() {
-                *open = !*open;
-            }
-        };
+        let card =
+            |ui: &mut Ui, title: &str, detail: &str, version: Option<&str>, open: &mut bool| {
+                let (r, resp) = ui.allocate_exact_size(
+                    Vec2::new(
+                        ui.available_width(),
+                        if version.is_some() { 94. } else { 68. },
+                    ),
+                    Sense::click(),
+                );
+                ui.painter()
+                    .rect_filled(r, 4., if resp.hovered() { p.button } else { p.layered });
+                label(
+                    ui,
+                    rect(r.left() + 16., r.top() + 17., r.width() - 52., 21.),
+                    title,
+                    font(14.),
+                    p.ink,
+                    Align2::LEFT_CENTER,
+                );
+                label(
+                    ui,
+                    rect(r.left() + 16., r.top() + 35., r.width() - 36., 19.),
+                    detail,
+                    font(12.),
+                    p.secondary,
+                    Align2::LEFT_CENTER,
+                );
+                if let Some(version) = version {
+                    label(
+                        ui,
+                        rect(r.left() + 16., r.top() + 57., r.width() - 32., 22.),
+                        version,
+                        font(14.),
+                        p.secondary,
+                        Align2::LEFT_CENTER,
+                    );
+                }
+                ui.painter().text(
+                    r.right_center() - Vec2::new(23., 0.),
+                    Align2::CENTER_CENTER,
+                    if *open { "\u{e70e}" } else { "\u{e70d}" },
+                    icon_font(12.),
+                    p.ink,
+                );
+                if resp.clicked() {
+                    *open = !*open;
+                }
+            };
         heading(ui, "Appearance");
         card(
             ui,
@@ -722,6 +812,7 @@ impl App {
             } else {
                 "Select which app theme to display"
             },
+            None,
             &mut self.theme_open,
         );
         let old_theme = self.theme;
@@ -731,8 +822,7 @@ impl App {
             ui.radio_value(&mut self.theme, Theme::System, tr("Use system setting"));
         }
         if old_theme != self.theme {
-            self.theme_error = Language::path().is_none_or(|p| {
-                let path = p.with_file_name("theme.txt");
+            self.theme_error = locale::theme_path().is_none_or(|path| {
                 std::fs::create_dir_all(path.parent().unwrap())
                     .and_then(|_| {
                         std::fs::write(
@@ -754,12 +844,17 @@ impl App {
                 "Could not save the theme"
             });
         }
-        ui.add_space(26.);
+        ui.add_space(33.);
         heading(ui, "About");
         card(
             ui,
             tr("Calculator"),
-            concat!("Rust · ", env!("CARGO_PKG_VERSION")),
+            if russian() {
+                "Ресурсы интерфейса © Microsoft."
+            } else {
+                "UI assets © Microsoft Corporation."
+            },
+            Some(concat!(env!("CARGO_PKG_VERSION"), " · Rust")),
             &mut self.about_open,
         );
         if self.about_open {
@@ -772,37 +867,37 @@ impl App {
                 ui.label(include_str!("../../NOTICE-MICROSOFT-CALCULATOR.txt"));
             });
         }
-        ui.add_space(8.);
+        ui.add_space(17.);
+        let link = if ui.visuals().dark_mode {
+            Color32::from_rgb(153, 235, 255)
+        } else {
+            Color32::from_rgb(0, 94, 168)
+        };
         ui.hyperlink_to(
-            "GitHub",
-            "https://github.com/wBaob/rust-expression-calculator",
-        );
-        ui.add_space(15.);
-        heading(ui, "Language");
-        let old = self.language;
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(
-                &mut self.language,
-                Language::System,
-                tr("Use system setting"),
-            );
-            ui.radio_value(&mut self.language, Language::English, "English");
-            ui.radio_value(&mut self.language, Language::Russian, "Русский");
-        });
-        if old != self.language {
-            self.language.activate();
-            self.save_failed = self.language.save().is_err();
-            ui.ctx()
-                .send_viewport_cmd(ViewportCommand::Title(tr("Calculator").into()));
-            ui.ctx().request_repaint();
-        }
-        if self.save_failed {
-            ui.label(if russian() {
-                "Не удалось сохранить язык"
+            RichText::new(if russian() {
+                "Отправить отзыв"
             } else {
-                "Couldn't save language"
-            });
-        }
+                "Send feedback"
+            })
+            .font(font(14.))
+            .color(link),
+            "https://github.com/wBaob/rust-expression-calculator/issues/new",
+        );
+        ui.add_space(20.);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let contribution = if russian() {
+                "Узнайте, как принять участие в разработке калькулятора на Rust, на "
+            } else {
+                "To learn how you can contribute to Windows Calculator, check out the project on "
+            };
+            ui.label(RichText::new(contribution).font(font(14.)));
+            ui.hyperlink_to(
+                RichText::new("GitHub").font(font(14.)).color(link),
+                "https://github.com/wBaob/rust-expression-calculator",
+            );
+            ui.label(".");
+        });
     }
 }
 
@@ -842,7 +937,15 @@ impl App {
         label(
             ui,
             rect(49. + offset, 1., w - 186. - offset, 32.),
-            "Calculator",
+            if offset > 0. && w < 350. {
+                if russian() {
+                    "Калькул…"
+                } else {
+                    "Calculat..."
+                }
+            } else {
+                "Calculator"
+            },
             font(12.),
             p.ink,
             Align2::LEFT_CENTER,
@@ -922,7 +1025,7 @@ impl App {
     }
 
     fn render(&mut self, ctx: &Context) {
-        self.language.activate();
+        Language::System.activate();
         let dark = self.theme_is_dark(ctx);
         if self.applied_theme != Some(dark) {
             self.applied_theme = Some(dark);
@@ -942,7 +1045,7 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(palette.bg))
             .show(ctx, |ui| {
-                let mut bounds = ui.max_rect().shrink(1.0);
+                let mut bounds = ui.max_rect();
                 {
                     self.title_bar(ui, bounds, palette);
                     bounds.min.y += 32.0;
@@ -1379,8 +1482,7 @@ fn app_icon(size: u32) -> image::DynamicImage {
 }
 
 fn main() -> eframe::Result {
-    let language = Language::load();
-    language.activate();
+    Language::System.activate();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_decorations(false)
@@ -1421,15 +1523,14 @@ fn main() -> eframe::Result {
             }
             configure_fonts(&creation.egui_ctx);
             Ok(Box::new(App {
-                theme: match Language::path()
-                    .and_then(|p| std::fs::read_to_string(p.with_file_name("theme.txt")).ok())
+                theme: match locale::theme_path()
+                    .and_then(|p| std::fs::read_to_string(p).ok())
                     .as_deref()
                 {
                     Some("dark") => Theme::Dark,
                     Some("light") => Theme::Light,
                     _ => Theme::System,
                 },
-                language,
                 ..Default::default()
             }))
         }),
@@ -1458,10 +1559,10 @@ mod desktop_tests {
         let mut app = App::default();
         frame(&ctx, &mut app, vec![]);
         for (x, y) in [
-            (121.0, 449.0),
-            (277.0, 449.0),
-            (199.0, 449.0),
-            (277.0, 502.0),
+            (121.0, 424.0),
+            (277.0, 424.0),
+            (199.0, 424.0),
+            (277.0, 472.0),
         ] {
             let pos = Pos2::new(x, y);
             for pressed in [true, false] {

@@ -4,7 +4,9 @@ use std::{cell::Cell, path::PathBuf};
 pub enum Language {
     #[default]
     System,
+    #[cfg(test)]
     English,
+    #[cfg(test)]
     Russian,
 }
 
@@ -32,46 +34,20 @@ pub fn russian() -> bool {
     RUSSIAN.get()
 }
 
+pub fn theme_path() -> Option<PathBuf> {
+    Some(
+        PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+            .join("RustExpressionCalculator")
+            .join("theme.txt"),
+    )
+}
 impl Language {
-    pub(crate) fn path() -> Option<PathBuf> {
-        Some(
-            PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-                .join("RustExpressionCalculator")
-                .join("language.txt"),
-        )
-    }
-
-    pub fn load() -> Self {
-        match Self::path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .as_deref()
-        {
-            Some("ru") => Self::Russian,
-            Some("en") => Self::English,
-            _ => Self::System,
-        }
-    }
-
-    pub fn save(self) -> std::io::Result<()> {
-        let path =
-            Self::path().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(
-            path,
-            match self {
-                Self::English => "en",
-                Self::Russian => "ru",
-                Self::System => "system",
-            },
-        )
-    }
-
     pub fn activate(self) {
         RUSSIAN.set(match self {
             Self::System => windows_russian(),
+            #[cfg(test)]
             Self::Russian => true,
+            #[cfg(test)]
             Self::English => false,
         });
     }
