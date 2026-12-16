@@ -1,3 +1,4 @@
+use bigdecimal::{BigDecimal as D, Zero};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operator {
     Add,
@@ -16,47 +17,21 @@ impl Operator {
         }
     }
 
-    fn apply(self, left: f64, right: f64) -> Result<f64, &'static str> {
-        // Quarter units below 2^24 need at most 26 bits each. Their products
-        // fit in 52 bits, and division by a power of two only shifts the exponent.
-        let exact = |x: f64| x.abs() < 16_777_216.0 && (x * 4.).fract() == 0.;
-        if exact(left) && exact(right) {
-            match self {
-                Self::Add => return Ok(left + right),
-                Self::Subtract => return Ok(left - right),
-                Self::Multiply => return Ok(left * right),
-                Self::Divide if right != 0. && right.to_bits() & ((1_u64 << 52) - 1) == 0 => {
-                    return Ok(left / right)
-                }
-                Self::Divide => {}
-            }
-        }
-        self.decimal_apply(left, right)
-    }
-
-    fn decimal_apply(self, left: f64, right: f64) -> Result<f64, &'static str> {
-        use bigdecimal::{BigDecimal, ToPrimitive};
-        if matches!(self, Self::Divide) && right == 0.0 {
-            return Err(if left == 0.0 {
-                "Result is undefined"
-            } else {
-                "Cannot divide by zero"
-            });
-        }
-        // Start with the shortest decimal representation of each operand.
-        let decimal = |x: f64| {
-            x.to_string()
-                .parse::<BigDecimal>()
-                .map_err(|_| "Invalid input")
-        };
-        let (a, b) = (decimal(left)?, decimal(right)?);
+    fn apply(self, left: D, right: D) -> Result<D, &'static str> {
         let value = match self {
-            Self::Add => a + b,
-            Self::Subtract => a - b,
-            Self::Multiply => a * b,
-            Self::Divide => a / b,
+            Self::Add => left + right,
+            Self::Subtract => left - right,
+            Self::Multiply => left * right,
+            Self::Divide if right.is_zero() => {
+                return Err(if left.is_zero() {
+                    "Result is undefined"
+                } else {
+                    "Cannot divide by zero"
+                })
+            }
+            Self::Divide => left / right,
         };
-        checked(value.to_f64().ok_or("Overflow")?)
+        checked(value)
     }
 }
 
@@ -86,17 +61,17 @@ enum Entry {
     Editing(String),
     #[default]
     Empty,
-    Waiting(f64),
-    Result(f64),
+    Waiting(D),
+    Result(D),
     Error(&'static str),
 }
 
 impl Entry {
-    fn value(&self) -> Option<f64> {
+    fn value(&self) -> Option<D> {
         match self {
             Self::Editing(text) => Some(text.parse().expect("complete numeric entry")),
-            Self::Empty => Some(0.0),
-            Self::Waiting(value) | Self::Result(value) => Some(*value),
+            Self::Empty => Some(D::zero()),
+            Self::Waiting(value) | Self::Result(value) => Some(value.clone()),
             Self::Error(_) => None,
         }
     }
@@ -104,18 +79,18 @@ impl Entry {
 
 pub struct HistoryItem {
     pub expression: String,
-    pub result: f64,
+    pub result: D,
 }
 
 #[derive(Default)]
 pub struct Calculator {
     entry: Entry,
-    pending: Option<(f64, Operator)>,
-    repeat: Option<(Operator, f64)>,
+    pending: Option<(D, Operator)>,
+    repeat: Option<(Operator, D)>,
     equation: String,
     unary_operand: Option<String>,
-    pub memory: Option<f64>,
-    saved_memory: Vec<f64>,
+    pub memory: Option<D>,
+    saved_memory: Vec<D>,
     pub history: Vec<HistoryItem>,
 }
 
@@ -124,7 +99,7 @@ impl Calculator {
         match &self.entry {
             Entry::Editing(text) => text.replace('.', ",").replace('-', "−"),
             Entry::Error(message) => (*message).into(),
-            _ => format_number(self.entry.value().unwrap_or_default()),
+            _ => format_number(&self.entry.value().unwrap_or_default()),
         }
     }
 
@@ -132,10 +107,11 @@ impl Calculator {
         &self.equation
     }
 
-    pub fn memory_items(&self) -> impl Iterator<Item = f64> + '_ {
+    pub fn memory_items(&self) -> impl Iterator<Item = D> + '_ {
         self.memory
+            .clone()
             .into_iter()
-            .chain(self.saved_memory.iter().copied())
+            .chain(self.saved_memory.iter().cloned())
     }
 
     pub fn recall_memory(&mut self, index: usize) {
@@ -152,8 +128,8 @@ impl Calculator {
 
     pub fn paste_number(&mut self, text: &str) {
         let normalized = text.trim().replace(',', ".").replace('−', "-");
-        if let Ok(value) = normalized.parse::<f64>() {
-            if value.is_finite() {
+        if let Ok(value) = normalized.parse::<D>() {
+            if value.fractional_digit_count().unsigned_abs() < 10000 && value.digits() < 10000 {
                 self.begin_entry();
                 self.entry = Entry::Result(value);
             }
@@ -163,7 +139,7 @@ impl Calculator {
     pub fn recall_history(&mut self, index: usize) {
         let item = &self.history[index];
         self.equation.clone_from(&item.expression);
-        self.entry = Entry::Result(item.result);
+        self.entry = Entry::Result(item.result.clone());
         self.pending = None;
         self.repeat = None;
         self.unary_operand = None;
@@ -207,9 +183,12 @@ impl Calculator {
     fn begin_entry(&mut self) {
         self.repeat = None;
         self.unary_operand = None;
-        self.equation = self.pending.map_or_else(String::new, |(left, operator)| {
-            format!("{} {}", format_number(left), operator.symbol())
-        });
+        self.equation = self
+            .pending
+            .clone()
+            .map_or_else(String::new, |(left, operator)| {
+                format!("{} {}", format_number(&left), operator.symbol())
+            });
     }
 
     fn edit(&mut self) -> &mut String {
@@ -276,18 +255,18 @@ impl Calculator {
         let Some(value) = self.entry.value() else {
             return;
         };
-        let accumulator = match self.pending {
+        let accumulator = match self.pending.clone() {
             Some((left, _)) if matches!(self.entry, Entry::Waiting(_)) => Ok(left),
             Some((left, operator)) => operator.apply(left, value),
             None => Ok(value),
         };
         match accumulator {
             Ok(left) => {
-                self.pending = Some((left, next));
+                self.pending = Some((left.clone(), next));
                 self.repeat = None;
                 self.unary_operand = None;
-                self.entry = Entry::Waiting(left);
-                self.equation = format!("{} {}", format_number(left), next.symbol());
+                self.entry = Entry::Waiting(left.clone());
+                self.equation = format!("{} {}", format_number(&left), next.symbol());
             }
             Err(message) => self.error(message),
         }
@@ -299,14 +278,14 @@ impl Calculator {
         };
         let (left, operator, right) = if let Some((left, operator)) = self.pending.take() {
             (left, operator, value)
-        } else if let Some((operator, right)) = self.repeat {
+        } else if let Some((operator, right)) = self.repeat.clone() {
             (value, operator, right)
         } else {
             self.equation = format!(
                 "{} =",
                 self.unary_operand
                     .take()
-                    .unwrap_or_else(|| format_number(value))
+                    .unwrap_or_else(|| format_number(&value))
             );
             self.entry = Entry::Result(value);
             return;
@@ -315,12 +294,12 @@ impl Calculator {
         let rhs = self
             .unary_operand
             .take()
-            .unwrap_or_else(|| format_number(right));
-        self.equation = format!("{} {} {rhs} =", format_number(left), operator.symbol());
-        match operator.apply(left, right) {
+            .unwrap_or_else(|| format_number(&right));
+        self.equation = format!("{} {} {rhs} =", format_number(&left), operator.symbol());
+        match operator.apply(left, right.clone()) {
             Ok(result) => {
                 self.repeat = Some((operator, right));
-                self.entry = Entry::Result(result);
+                self.entry = Entry::Result(result.clone());
                 self.history.push(HistoryItem {
                     expression: self.equation.clone(),
                     result,
@@ -340,30 +319,40 @@ impl Calculator {
         let operand = self
             .unary_operand
             .as_deref()
-            .map_or_else(|| format_number(value), str::to_owned);
+            .map_or_else(|| format_number(&value), str::to_owned);
         let (expression, result) = match action {
             Action::Percent => {
-                let right = Operator::Divide.apply(value, 100.0);
-                let result = match self.pending {
+                let right = Operator::Divide.apply(value, D::from(100));
+                let result = match self.pending.clone() {
                     Some((left, Operator::Add | Operator::Subtract)) => {
                         right.and_then(|v| Operator::Multiply.apply(left, v))
                     }
                     Some((_, Operator::Multiply | Operator::Divide)) => right,
-                    None => Ok(0.0),
+                    None => Ok(D::zero()),
                 };
-                (result.map(format_number).unwrap_or_default(), result)
+                (
+                    result.as_ref().map(format_number).unwrap_or_default(),
+                    result,
+                )
             }
             Action::Square => (
                 format!("sqr({operand})"),
-                Operator::Multiply.apply(value, value),
+                Operator::Multiply.apply(value.clone(), value),
             ),
-            Action::Root => (format!("√({operand})"), checked(value.sqrt())),
-            Action::Inverse => (format!("1/({operand})"), Operator::Divide.apply(1.0, value)),
+            Action::Root => (format!("√({operand})"), value.sqrt().ok_or("Invalid input")),
+            Action::Inverse => (
+                format!("1/({operand})"),
+                Operator::Divide.apply(D::from(1), value),
+            ),
             _ => unreachable!(),
         };
-        self.equation = match self.pending {
+        self.equation = match self.pending.clone() {
             Some((left, operator)) => {
-                format!("{} {} {expression}", format_number(left), operator.symbol())
+                format!(
+                    "{} {} {expression}",
+                    format_number(&left),
+                    operator.symbol()
+                )
             }
             None => expression.clone(),
         };
@@ -379,12 +368,12 @@ impl Calculator {
         let Some(value) = self.entry.value() else {
             return;
         };
-        let previous = self.memory.unwrap_or(0.0);
+        let previous = self.memory.clone().unwrap_or_default();
         let updated = match action {
             Action::MemoryAdd => Operator::Add.apply(previous, value),
             Action::MemorySubtract => Operator::Subtract.apply(previous, value),
             Action::MemoryStore => {
-                if let Some(previous) = self.memory {
+                if let Some(previous) = self.memory.take() {
                     self.saved_memory.insert(0, previous);
                 }
                 Ok(value)
@@ -398,56 +387,61 @@ impl Calculator {
     }
 }
 
-fn checked(value: f64) -> Result<f64, &'static str> {
-    if value.is_nan() {
-        Err("Invalid input")
-    } else if value.is_infinite() {
-        Err("Overflow")
-    } else {
-        Ok(value)
+fn checked(value: D) -> Result<D, &'static str> {
+    if value.fractional_digit_count().unsigned_abs() > 20000 || value.digits() > 20000 {
+        return Err("Overflow");
     }
+    Ok(if value.digits() > 100 {
+        value.with_prec(100).normalized()
+    } else {
+        value
+    })
 }
-
-pub fn format_number(value: f64) -> String {
-    if value == 0.0 {
-        return "0".into();
-    }
-    // Match the standard view's display precision while hiding representation noise.
-    let scientific = format!("{value:.15e}");
-    let rounded = scientific.parse::<f64>().unwrap_or(value);
-    let display = if !rounded.is_finite() || rounded == 0.0 {
-        format!("{value:e}")
-    } else if !(1.0e-8..1.0e15).contains(&rounded.abs()) {
-        format!("{rounded:e}")
+pub fn format_number(value: &D) -> String {
+    let v = value.with_prec(16).normalized();
+    let exp = v.digits() as i64 - v.fractional_digit_count() - 1;
+    let text = if !(-8..16).contains(&exp) {
+        v.to_scientific_notation()
     } else {
-        rounded.to_string()
+        v.to_plain_string()
     };
-    display.replace('.', ",").replace('-', "−")
+    text.replace('.', ",").replace('-', "−")
 }
-
 #[cfg(test)]
 mod tests {
-    use super::{Action::*, Calculator, Operator::*};
+    use super::{Action::*, Calculator, Operator::*, Zero, D};
 
     #[test]
-    fn fast_path_matches_decimal() {
-        use super::Operator::*;
-        for a in [-16_777_215.75, -1., 0., 0.1, 0.25, 12.5, 16_777_216.] {
-            for b in [-4., -0.25, 0., 0.1, 0.5, 3., 8., 16_777_215.75] {
-                for op in [Add, Subtract, Multiply, Divide] {
-                    assert_eq!(op.apply(a, b), op.decimal_apply(a, b), "{a} {op:?} {b}");
-                }
-            }
-        }
+    fn exact_history_and_memory() {
+        let mut c = Calculator::default();
+        c.paste_number("9007199254740993");
+        c.press(MemoryStore);
+        c.press(Binary(Add));
+        c.press(Digit('1'));
+        c.press(Equals);
+        c.recall_history(0);
+        c.press(Binary(Subtract));
+        c.press(MemoryRecall);
+        c.press(Equals);
+        assert_eq!(c.display(), "1");
     }
-
     #[test]
     fn decimal_operations_cancel_exactly() {
-        use super::Operator;
-        let sum = Operator::Add.apply(0.1, 0.2).unwrap();
-        assert_eq!(Operator::Subtract.apply(sum, 0.3), Ok(0.));
-        assert_eq!(Operator::Multiply.apply(0.1, 0.2), Ok(0.02));
-        assert_eq!(Operator::Divide.apply(0.3, 0.1), Ok(3.));
+        let mut c = Calculator::default();
+        for key in [
+            Decimal,
+            Digit('1'),
+            Binary(Add),
+            Decimal,
+            Digit('2'),
+            Binary(Subtract),
+            Decimal,
+            Digit('3'),
+            Equals,
+        ] {
+            c.press(key);
+        }
+        assert_eq!(c.display(), "0");
     }
     #[test]
     fn displays_the_applied_percent_and_nested_root_in_the_equation() {
@@ -504,7 +498,7 @@ mod tests {
         }
         assert_eq!(calculator.display(), "220");
         calculator.press(MemorySubtract);
-        assert_eq!(calculator.memory, Some(0.0));
+        assert_eq!(calculator.memory, Some(D::zero()));
         calculator.press(MemoryClear);
         assert_eq!(calculator.memory, None);
     }

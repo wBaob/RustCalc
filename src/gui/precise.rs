@@ -19,8 +19,10 @@ fn trig(name: &str, x: D, angle: Angle) -> Option<D> {
         Angle::Gradians => s * 100,
         Angle::Radians => pi / 2,
     };
-    if x.abs() > D::from(0) && x.abs() < D::new(1.into(), 24) {
-        return None;
+    if (!x.is_zero() && x.abs() < D::new(1.into(), 24))
+        || (angle == Angle::Radians && x.abs() > D::new(1.into(), -24))
+    {
+        return extended(name, &x, None, angle);
     }
     let v = x.with_scale(64).into_bigint_and_exponent().0;
     let period: BigInt = &quarter * 4;
@@ -70,8 +72,246 @@ fn trig(name: &str, x: D, angle: Angle) -> Option<D> {
     Some(D::new(value, 64))
 }
 
+struct Literals<'a>(&'a [u8]);
+impl Literals<'_> {
+    fn read(&mut self) -> Option<D> {
+        while let Some(&ch) = self.0.first() {
+            if ch.is_ascii_digit() || ch == b'.' {
+                break;
+            }
+            self.0 = &self.0[1..];
+            if ch.is_ascii_alphabetic() {
+                while self.0.first().is_some_and(u8::is_ascii_alphanumeric) {
+                    self.0 = &self.0[1..];
+                }
+            }
+        }
+        let input = self.0;
+        while self
+            .0
+            .first()
+            .is_some_and(|b| b.is_ascii_digit() || *b == b'.')
+        {
+            self.0 = &self.0[1..];
+        }
+        if matches!(self.0.first(), Some(b'e' | b'E')) {
+            self.0 = &self.0[1..];
+            if matches!(self.0.first(), Some(b'+' | b'-')) {
+                self.0 = &self.0[1..];
+            }
+            while self.0.first().is_some_and(u8::is_ascii_digit) {
+                self.0 = &self.0[1..];
+            }
+        }
+        std::str::from_utf8(&input[..input.len() - self.0.len()])
+            .ok()?
+            .parse()
+            .ok()
+    }
+}
+
+use astro_float_num::{BigFloat as F, Consts, Radix, RoundingMode};
+thread_local! {static CACHE:std::cell::RefCell<Option<Consts>>=std::cell::RefCell::new(Consts::new().ok());}
+static INV_PI: LazyLock<D> = LazyLock::new(|| D::from(1) / D::new(PI.clone(), 64));
+static LN2: LazyLock<D> = LazyLock::new(|| {
+    "0.69314718055994530941723212145817656807550013436025525412068000949"
+        .parse()
+        .unwrap()
+});
+// Compute floor(x*y/B²) without constructing a 256-bit intermediate.
+// Callers bound both the high limbs and the sum of the cross products.
+fn product<const B: u128>(x: u128, y: u128) -> u128 {
+    let (u, v) = (x / B, x % B);
+    let (w, t) = (y / B, y % B);
+    u * w + (u * t + v * w + v * t / B) / B
+}
+fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
+    // In the central interval each Taylor term stays below 4. Split
+    // the product into base-10^18 limbs to avoid overflowing u128.
+    if matches!(name, "sinh" | "cosh")
+        && a.abs() <= 2
+        && (a.is_zero() || a.abs() >= D::new(1.into(), 1))
+    {
+        const B: u128 = 1_000_000_000_000_000_000;
+        let n = a
+            .abs()
+            .with_scale(36)
+            .into_bigint_and_exponent()
+            .0
+            .to_u128()?;
+        let square = product::<B>(n, n);
+        let odd = name == "sinh";
+        let mut term = if odd { n } else { B * B };
+        let mut sum = term;
+        for i in 1..=40 {
+            let k = 2 * i + u128::from(odd);
+            term = product::<B>(term, square) / (k * (k - 1));
+            if term == 0 {
+                break;
+            }
+            sum += term;
+        }
+        let value = D::new(sum.into(), 36);
+        return Some(if odd && a < &D::zero() { -value } else { value });
+    }
+    // Rational sine values at exact multiples of 30 degrees.
+    if matches!(name, "asin" | "acos") {
+        let twice = a * 2i32;
+        if let Some(n) = twice
+            .to_i32()
+            .filter(|n| twice == *n && (-2..=2).contains(n))
+        {
+            let sixths = match n {
+                -2 => -3,
+                2 => 3,
+                _ => n,
+            };
+            let k = if name == "acos" { 3 - sixths } else { sixths };
+            return Some(match angle {
+                Angle::Degrees => D::from(k * 30),
+                Angle::Gradians => D::from(k * 100) / 3,
+                Angle::Radians => D::new(PI.clone(), 64) * k / 6,
+            });
+        }
+    }
+    if name == "ln" && a > &D::zero() {
+        if let Some(n) = a.to_u64().filter(|n| n.is_power_of_two() && *a == *n) {
+            return Some(&*LN2 * n.trailing_zeros());
+        }
+    }
+    // Evaluate the arcsine series where its terms decay geometrically.
+    if name == "asin" && a.abs() <= D::new(5.into(), 1) && a.abs() >= D::new(1.into(), 2) {
+        const B: u128 = 10u128.pow(19);
+        let mut term = a
+            .abs()
+            .with_scale(38)
+            .into_bigint_and_exponent()
+            .0
+            .to_u128()?;
+        let square = product::<B>(term, term);
+        let mut sum = term;
+        for n in 1..=80u128 {
+            let k = 2 * n - 1;
+            let den = (k + 1) * (k + 2);
+            let value = product::<B>(term, square);
+            term = (value / den) * (k * k) + (value % den) * (k * k) / den;
+            if term == 0 {
+                break;
+            }
+            sum += term;
+        }
+        let v = D::new(sum.into(), 38);
+        let v = if a < &D::zero() { -v } else { v };
+        return Some(match angle {
+            Angle::Radians => v,
+            Angle::Degrees => v * 180 * &*INV_PI,
+            Angle::Gradians => v * 200 * &*INV_PI,
+        });
+    }
+    // ln(x) = 2 atanh((x-1)/(x+1)). Reduce the ratio before summing.
+    if name == "ln" && *a >= 1 && *a <= 16 && a - D::from(1) > D::new(1.into(), 8) {
+        let mut reduced = a.clone();
+        let mut shift = 0i32;
+        while reduced > D::new(15.into(), 1) {
+            reduced *= D::new(5.into(), 1);
+            shift += 1;
+        }
+        let scale = BigInt::from(10).pow(48);
+        let x = reduced.with_scale(48).into_bigint_and_exponent().0;
+        let mut power = (&x - &scale) * &scale / (&x + &scale);
+        let square = &power * &power / &scale;
+        let mut sum = power.clone();
+        for n in 1..=42i32 {
+            power = power * &square / &scale;
+            if power.is_zero() {
+                break;
+            }
+            sum += &power / (2 * n + 1);
+        }
+        return Some(D::new(sum * 2, 48) + &*LN2 * shift);
+    }
+    CACHE.with(|cache| {
+        let mut borrow = cache.borrow_mut();
+        let c = borrow.as_mut()?;
+        let p = 256;
+        let r = RoundingMode::ToEven;
+        let parse = |v: &D, c: &mut Consts| F::parse(&v.to_string(), Radix::Dec, p, r, c);
+        let x = parse(a, c);
+        let one = F::from_u64(1, p);
+        let inv = |y: &F| one.div(y, p, r);
+        let y = match name {
+            "sin" | "cos" | "tan" => {
+                let rad = if angle == Angle::Radians {
+                    x
+                } else {
+                    x.mul(&c.pi(p, r), p, r).div(
+                        &F::from_u64(if angle == Angle::Degrees { 180 } else { 200 }, p),
+                        p,
+                        r,
+                    )
+                };
+                match name {
+                    "sin" => rad.sin(p, r, c),
+                    "cos" => rad.cos(p, r, c),
+                    _ => rad.tan(p, r, c),
+                }
+            }
+            "ln" => x.ln(p, r, c),
+            "log" => x.log10(p, r, c),
+            "log2" => x.log2(p, r, c),
+            "exp" => x.exp(p, r, c),
+            "logbase" => x.log(&parse(b?, c), p, r, c),
+            "pow" => x.pow(&parse(b?, c), p, r, c),
+            "root" => {
+                let n = b?;
+                if n.is_zero() {
+                    return None;
+                }
+                let e = inv(&parse(n, c));
+                if a < &D::zero() && n % D::from(2) == 1 {
+                    -parse(&a.abs(), c).pow(&e, p, r, c)
+                } else {
+                    x.pow(&e, p, r, c)
+                }
+            }
+            "asin" => x.asin(p, r, c),
+            "acos" => x.acos(p, r, c),
+            "atan" => x.atan(p, r, c),
+            "asec" => inv(&x).acos(p, r, c),
+            "acsc" => inv(&x).asin(p, r, c),
+            "acot" => c
+                .pi(p, r)
+                .div(&F::from_u64(2, p), p, r)
+                .sub(&x.atan(p, r, c), p, r),
+            "sinh" => x.sinh(p, r, c),
+            "cosh" => x.cosh(p, r, c),
+            "tanh" => x.tanh(p, r, c),
+            "asinh" => x.asinh(p, r, c),
+            "acosh" => x.acosh(p, r, c),
+            "atanh" => x.atanh(p, r, c),
+            "csch" => inv(&x.sinh(p, r, c)),
+            "sech" => inv(&x.cosh(p, r, c)),
+            "coth" => inv(&x.tanh(p, r, c)),
+            "acsch" => inv(&x).asinh(p, r, c),
+            "asech" => inv(&x).acosh(p, r, c),
+            "acoth" => inv(&x).atanh(p, r, c),
+            _ => return None,
+        };
+        if y.exponent().is_some_and(|e| e.unsigned_abs() > 33000) {
+            return None;
+        }
+        let mut v = y.format(Radix::Dec, r, c).ok()?.parse::<D>().ok()?;
+        if matches!(name, "asin" | "acos" | "atan" | "asec" | "acsc" | "acot")
+            && angle != Angle::Radians
+        {
+            v = v * (if angle == Angle::Degrees { 180 } else { 200 }) / D::new(PI.clone(), 64);
+        }
+        Some(v)
+    })
+}
+
 pub(super) fn compute(text: &str, angle: Angle) -> Option<D> {
-    if text.len() > 1024 || text.contains(['e', 'E']) {
+    if text.len() > 1024 {
         return None;
     }
     // Avoid allocating a token stack for a single integer product or quotient.
@@ -91,14 +331,31 @@ pub(super) fn compute(text: &str, angle: Angle) -> Option<D> {
         }
     }
     let expr = text.parse::<meval::Expr>().ok()?;
+    evaluate(&expr, text, angle, None, None)
+}
+
+pub(super) fn evaluate(
+    expr: &meval::Expr,
+    text: &str,
+    angle: Angle,
+    x: Option<&D>,
+    y: Option<&D>,
+) -> Option<D> {
     // RPN preserves operand order. Read the original digits before f64 rounding.
-    let mut literals = text
-        .split(|c: char| !c.is_ascii_digit() && c != '.')
-        .filter(|x| !x.is_empty());
+    let mut literals = Literals(text.as_bytes());
     let mut stack: Vec<D> = Vec::new();
     for token in expr.iter() {
         let value = match token {
-            Number(_) => literals.next()?.parse::<D>().ok()?,
+            Number(_) => literals.read()?,
+            Var(name) if name == "x" => x?.clone(),
+            Var(name) if name == "y" => y?.clone(),
+            Var(name) if name == "pi" => D::new(PI.clone(), 64),
+            Var(name) if name == "e" => extended("exp", &D::from(1), None, angle)?,
+            Func(f, Some(2)) => {
+                let b = stack.pop()?;
+                let a = stack.pop()?;
+                extended(f, &a, Some(&b), angle)?
+            }
             Unary(Minus) => -stack.pop()?,
             Unary(Plus) => continue,
             Binary(op) => {
@@ -109,16 +366,11 @@ pub(super) fn compute(text: &str, angle: Angle) -> Option<D> {
                     Minus => a - b,
                     Times => a * b,
                     Div if !b.is_zero() => a / b,
-                    Pow => {
-                        let n = b.to_i32()?;
-                        if b != D::from(n)
-                            || !(-1024..=1024).contains(&n)
-                            || (a.is_zero() && n <= 0)
-                        {
-                            return None;
-                        }
-                        a.powi(i64::from(n))
-                    }
+                    Rem if !b.is_zero() => a % b,
+                    Pow => match b.to_i32().filter(|n| b == *n && (-1024..=1024).contains(n)) {
+                        Some(n) if !(a.is_zero() && n <= 0) => a.powi(i64::from(n)),
+                        _ => extended("pow", &a, Some(&b), angle)?,
+                    },
                     _ => return None,
                 }
             }
@@ -128,7 +380,45 @@ pub(super) fn compute(text: &str, angle: Angle) -> Option<D> {
                     "sqrt" => a.sqrt()?,
                     "abs" => a.abs(),
                     "sin" | "cos" | "tan" => trig(f, a, angle)?,
-                    _ => return None,
+                    "cbrt" => a.cbrt(),
+                    "floor" => a.with_scale_round(0, bigdecimal::RoundingMode::Floor),
+                    "ceil" => a.with_scale_round(0, bigdecimal::RoundingMode::Ceiling),
+                    "frac" => &a - a.with_scale(0),
+                    "trunc" => a.with_scale(0),
+                    "fact" => {
+                        let n = a.to_u32()?;
+                        if n > 1000 || a != n {
+                            return None;
+                        }
+                        (1..=n).fold(D::from(1), |v, k| v * k)
+                    }
+                    "dms" | "degrees" => {
+                        let x = a.abs();
+                        let h = x.with_scale(0);
+                        let (base, other): (i32, i32) =
+                            if f == "dms" { (60, 100) } else { (100, 60) };
+                        let m = (x - &h) * base;
+                        let whole = m.with_scale(0);
+                        let v = h + (&whole + (m - &whole) * base / other) / other;
+                        if a < D::zero() {
+                            -v
+                        } else {
+                            v
+                        }
+                    }
+                    "sec" | "csc" | "cot" => {
+                        let denominator =
+                            trig(if f == "sec" { "cos" } else { "sin" }, a.clone(), angle)?;
+                        if denominator.is_zero() {
+                            return None;
+                        }
+                        (if f == "cot" {
+                            trig("cos", a, angle)?
+                        } else {
+                            D::from(1)
+                        }) / denominator
+                    }
+                    _ => extended(f, &a, None, angle)?,
                 }
             }
             _ => return None,
@@ -154,6 +444,56 @@ pub(super) fn display(value: &D) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checks_functions_against_100_digit_references() {
+        for (input, expected) in [
+            ("ln(3)", "1.0986122886681096913952452369225"),
+            ("asin(1/3)", "19.471220634490691369245999339962"),
+            ("sinh(1.25)", "1.6019190803008256379028303015122"),
+            ("log2(3)", "1.5849625007211561814537389439478"),
+            ("logbase(8,2)", "3"),
+            ("exp(1)", "2.7182818284590452353602874713527"),
+            ("cosh(1.75)", "2.9641883097280877817736084817545"),
+            ("cbrt(2)", "1.2599210498948731647672106072782"),
+            ("root(7,5)", "1.4757731615945520692769166956322"),
+            ("10^0.5", "3.1622776601683793319988935444327"),
+            ("1.25e-10*4", "5.0e-10"),
+            ("fact(20)", "2432902008176640000"),
+            ("degrees(dms(12.125))", "12.125"),
+            ("sqrt(2)^2", "2"),
+            ("frac(-2.25)", "-0.25"),
+            ("sin(1e-30)", "1.7453292519943295769236907684886e-32"),
+            ("asinh(0.75)", "0.69314718055994530941723212145818"),
+            ("acosh(2.25)", "1.4505745138225802087282617823668"),
+            ("atanh(0.75)", "0.97295507452765665255267637172159"),
+            ("acoth(2.25)", "0.47775572251371818072636405416957"),
+            ("asech(0.75)", "0.79536546122390563052789093314781"),
+            ("acsch(0.75)", "1.0986122886681096913952452369225"),
+            ("cosh(0.75)", "1.2946832846768446878417081853902"),
+            ("sinh(0.75)", "0.82231673193582998070366163444691"),
+            ("tanh(0.75)", "0.6351489523872873192144343573125"),
+            ("coth(0.75)", "1.5744338335777364886735632210865"),
+            ("sech(0.75)", "0.7723896738572645016909950425221"),
+            ("csch(0.75)", "1.2160764352269505423542029895334"),
+            ("log(0.75)", "-0.12493873660829995313244988619387"),
+            ("asin(0.75)", "48.590377890729140661519497813074"),
+            ("acos(0.75)", "41.409622109270859338480502186926"),
+            ("atan(0.75)", "36.869897645844021296855612559093"),
+            ("asec(2.25)", "63.612200038757002247327175643529"),
+            ("acsc(2.25)", "26.387799961242997752672824356471"),
+            ("acot(0.75)", "53.130102354155978703144387440907"),
+            ("sec(0.75)", "1.0000856797663864125857761681104"),
+            ("csc(0.75)", "76.396554389288087216265884067823"),
+            ("cot(0.75)", "76.390009311136053197008419193784"),
+        ] {
+            let value = compute(input, Angle::Degrees).unwrap_or_else(|| panic!("{input}"));
+            assert_eq!(
+                display(&value).parse::<D>().unwrap(),
+                expected.parse::<D>().unwrap(),
+                "{input}"
+            );
+        }
+    }
     #[test]
     fn rounds_scientific_results_to_32_digits() {
         for (input, expected) in [

@@ -529,7 +529,7 @@ impl App {
                                     let title = format!(
                                         "{}\n{}",
                                         localized(&item.expression),
-                                        localized(&calculator::format_number(item.result))
+                                        localized(&calculator::format_number(&item.result))
                                     );
                                     if ui
                                         .add_sized(
@@ -550,7 +550,7 @@ impl App {
                                             [ui.available_width(), 43.0],
                                             egui::Button::new(
                                                 RichText::new(localized(
-                                                    &calculator::format_number(item),
+                                                    &calculator::format_number(&item),
                                                 ))
                                                 .size(23.0),
                                             )

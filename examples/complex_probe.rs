@@ -18,6 +18,13 @@ fn main() {
             "sin(37)",
             "tan(89)",
             "sin(1000000030)",
+            "ln(2)",
+            "asin(1/2)",
+            "sinh(1)",
+            "fact(50)",
+            "ln(3)",
+            "asin(1/3)",
+            "sinh(1.25)",
         ]
         .iter()
         .enumerate()

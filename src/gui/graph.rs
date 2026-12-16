@@ -1,7 +1,8 @@
-use super::{functions, normalize, Angle};
+use super::{normalize, precise, Angle};
 use crate::locale::tr;
 use crate::modes::format_value;
 use crate::{font, rect, Palette};
+use bigdecimal::{BigDecimal as D, ToPrimitive};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use meval::Expr;
 
@@ -501,10 +502,10 @@ impl Graph {
             let Some((expression, vertical)) = graph_expression(text) else {
                 continue;
             };
-            let context = functions(self.angle);
+            let angle = self.angle;
             let stroke = Stroke::new(2.0_f32, color(i));
             if vertical {
-                if let Ok(x) = expression.eval_with_context(context) {
+                if let Some(x) = expression.at(angle, None, None) {
                     let px = point(x, 0.0).x;
                     if px.is_finite() {
                         painter.line_segment(
@@ -515,9 +516,7 @@ impl Graph {
                 }
                 continue;
             }
-            let Ok(eval) = expression.bind_with_context(context, "x") else {
-                continue;
-            };
+            let eval = |x| expression.at(angle, Some(x), None).unwrap_or(f64::NAN);
             let mut previous: Option<Pos2> = None;
             for count in 0..=samples {
                 let x = xmin + (xmax - xmin) * count as f64 / samples as f64;
@@ -562,14 +561,42 @@ fn valid(input: &str, angle: Angle) -> bool {
     let Some((expression, vertical)) = graph_expression(input) else {
         return false;
     };
-    if vertical {
-        expression.eval_with_context(functions(angle)).is_ok()
-    } else {
-        expression.bind_with_context(functions(angle), "x").is_ok()
+    expression.supports(!vertical, false)
+}
+
+// Only raster coordinates cross the floating-point boundary. Keep literals
+// from the source expression intact when sampling each point.
+struct Curve {
+    expr: Expr,
+    text: String,
+}
+impl Curve {
+    fn parse(text: &str) -> Option<Self> {
+        if text.len() > 1024 {
+            return None;
+        }
+        Some(Self {
+            expr: text.parse().ok()?,
+            text: text.to_string(),
+        })
+    }
+    fn supports(&self, x: bool, y: bool) -> bool {
+        self.expr.iter().all(|token| match token {
+            meval::tokenizer::Token::Var(v) => {
+                matches!(v.as_str(), "pi" | "e") || (x && v == "x") || (y && v == "y")
+            }
+            _ => true,
+        })
+    }
+    fn at(&self, angle: Angle, x: Option<f64>, y: Option<f64>) -> Option<f64> {
+        let decimal = |v: f64| v.to_string().parse::<D>().ok();
+        let x = x.and_then(decimal);
+        let y = y.and_then(decimal);
+        precise::evaluate(&self.expr, &self.text, angle, x.as_ref(), y.as_ref())?.to_f64()
     }
 }
 
-fn graph_expression(input: &str) -> Option<(Expr, bool)> {
+fn graph_expression(input: &str) -> Option<(Curve, bool)> {
     let normalized = normalize_graph(input);
     let (expression, vertical) = if let Some((left, right)) = normalized.trim().split_once('=') {
         match left.trim() {
@@ -580,7 +607,7 @@ fn graph_expression(input: &str) -> Option<(Expr, bool)> {
     } else {
         (normalized.trim(), false)
     };
-    let expr = expression.trim().parse().ok()?;
+    let expr = Curve::parse(expression.trim())?;
     Some((expr, vertical))
 }
 
@@ -602,7 +629,10 @@ fn normalize_graph(input: &str) -> String {
             continue;
         }
         if ((previous.is_ascii_digit() || previous == ')') && matches!(ch, 'x' | 'y' | '('))
-            || matches!((previous, ch), ('x', 'y') | ('y', 'x'))
+            || (matches!(previous, 'x' | 'y') && matches!(ch, 'x' | 'y' | '('))
+            || (previous == ')' && ch.is_ascii_digit())
+            || ((previous.is_ascii_digit() || previous == ')')
+                && matches!(ch, 's' | 'c' | 't' | 'p' | 'l'))
         {
             result.push('*');
         }
@@ -625,23 +655,20 @@ fn graph_relation(input: &str, angle: Angle) -> Option<(impl Fn(f64, f64) -> f64
             continue;
         };
         if matches!(relation, Relation::Equal) {
-            if let Ok(expr) = b.parse::<Expr>() {
-                if (a == "y"
-                    && expr
-                        .clone()
-                        .bind_with_context(functions(angle), "x")
-                        .is_ok())
-                    || (a == "x" && expr.eval_with_context(functions(angle)).is_ok())
-                {
-                    return None;
-                }
+            let expr = Curve::parse(b)?;
+            if (a == "y" && expr.supports(true, false)) || (a == "x" && expr.supports(false, false))
+            {
+                return None;
             }
         }
-        let expression = format!("({a})-({b})").parse::<Expr>().ok()?;
-        return expression
-            .bind2_with_context(functions(angle), "x", "y")
-            .ok()
-            .map(|eval| (eval, relation));
+        let curve = Curve::parse(&format!("({a})-({b})"))?;
+        if !curve.supports(true, true) {
+            return None;
+        }
+        return Some((
+            move |x, y| curve.at(angle, Some(x), Some(y)).unwrap_or(f64::NAN),
+            relation,
+        ));
     }
     None
 }
@@ -714,13 +741,23 @@ fn color(i: usize) -> Color32 {
 mod tests {
     use super::*;
     #[test]
+    fn graph_keeps_digits_until_projection() {
+        let (curve, _) = graph_expression("y=9007199254740993+x-9007199254740992").unwrap();
+        assert_eq!(curve.at(Angle::Degrees, Some(2.), None), Some(3.));
+    }
+    #[test]
     fn graph_binds_variable_and_accepts_vertical_lines() {
+        assert_eq!(
+            normalize_graph("2sin(x)+x(x+1)+2π"),
+            "2*sin(x)+x*(x+1)+2*pi"
+        );
+        assert_eq!(normalize_graph("xx+yy"), "x*x+y*y");
         let (expression, vertical) = graph_expression("y=x²-3").unwrap();
         assert!(!vertical);
-        assert_eq!(expression.bind("x").unwrap()(2.0), 1.0);
+        assert_eq!(expression.at(Angle::Radians, Some(2.), None).unwrap(), 1.0);
         let (expression, vertical) = graph_expression("x=3").unwrap();
         assert!(vertical);
-        assert_eq!(expression.eval().unwrap(), 3.0);
+        assert_eq!(expression.at(Angle::Radians, None, None).unwrap(), 3.0);
         let (circle, relation) = graph_relation("x²+y²=4", Angle::Radians).unwrap();
         assert!(matches!(relation, Relation::Equal));
         assert_eq!(circle(2.0, 0.0), 0.0);

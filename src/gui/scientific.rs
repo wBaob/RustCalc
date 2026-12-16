@@ -1,22 +1,22 @@
-use super::{evaluate, Angle};
+use super::{precise, Angle};
 use crate::locale::tr;
-use crate::modes::{format_value, grid_cell};
+use crate::modes::grid_cell;
 use crate::{caption, control, font, glyph, label, rect, semibold, Palette, Tone};
+use bigdecimal::BigDecimal as D;
 use eframe::egui::{self, Align2, Key, Pos2, Rect, Ui, Vec2};
 
 #[derive(Default)]
 pub(crate) struct Scientific {
     expression: String,
-    precise: Option<bigdecimal::BigDecimal>,
-    result: Option<Result<f64, &'static str>>,
+    result: Option<Result<D, &'static str>>,
     angle: Angle,
     secondary: bool,
     hyperbolic: bool,
     inverse: bool,
     evaluated: bool,
     fixed: bool,
-    memory: Vec<f64>,
-    history: Vec<(String, f64)>,
+    memory: Vec<D>,
+    history: Vec<(String, D)>,
     panel: Option<bool>,
 }
 
@@ -46,14 +46,12 @@ impl Scientific {
                 },
                 egui::Event::Paste(t) => {
                     self.expression = t.chars().take(512).collect();
-                    self.precise = None;
                     self.result = None;
                 }
                 egui::Event::Copy => ui.ctx().copy_text(
-                    self.precise
+                    self.current_value()
                         .as_ref()
-                        .map(super::precise::display)
-                        .or_else(|| self.current_value().map(format_value))
+                        .map(precise::display)
                         .unwrap_or_else(|| self.expression.clone()),
                 ),
                 _ => {}
@@ -73,15 +71,11 @@ impl Scientific {
                 Align2::RIGHT_CENTER,
             );
         }
-        let display = match self.result {
-            Some(Ok(v)) if self.fixed => format!("{v:.12e}"),
-            Some(Ok(v)) => crate::decimal(
-                &self
-                    .precise
-                    .as_ref()
-                    .map(super::precise::display)
-                    .unwrap_or_else(|| format_value(v)),
-            ),
+        let display = match &self.result {
+            Some(Ok(v)) if self.fixed => {
+                crate::decimal(&v.with_prec(32).normalized().to_scientific_notation())
+            }
+            Some(Ok(v)) => crate::decimal(&precise::display(v)),
             Some(Err(e)) => tr(e).into(),
             None if self.expression.is_empty() => "0".into(),
             None => crate::decimal(&self.expression),
@@ -223,8 +217,8 @@ impl Scientific {
                                     let mut bytes = [0; 8];
                                     if getrandom::getrandom(&mut bytes).is_ok() {
                                         self.load(
-                                            (u64::from_le_bytes(bytes) >> 11) as f64
-                                                / 9007199254740992.,
+                                            D::from(u64::from_le_bytes(bytes))
+                                                / D::from(1u128 << 64),
                                         );
                                     }
                                 } else {
@@ -290,12 +284,15 @@ impl Scientific {
                     .max_height(keypad.height() - 36.0)
                     .show(ui, |ui| {
                         let values: Vec<_> = if memory {
-                            self.memory.iter().map(|&v| (format_value(v), v)).collect()
+                            self.memory
+                                .iter()
+                                .map(|v| (precise::display(v), v.clone()))
+                                .collect()
                         } else {
                             self.history
                                 .iter()
                                 .rev()
-                                .map(|(s, v)| (format!("{s} = {}", format_value(*v)), *v))
+                                .map(|(s, v)| (format!("{s} = {}", precise::display(v)), v.clone()))
                                 .collect()
                         };
                         if values.is_empty() {
@@ -332,7 +329,6 @@ impl Scientific {
         match text {
             "=" => self.calculate(),
             "CE" => {
-                self.precise = None;
                 self.result = None;
                 let end = self
                     .expression
@@ -344,12 +340,10 @@ impl Scientific {
                 }
             }
             "C" => {
-                self.precise = None;
                 self.result = None;
                 self.expression.clear();
             }
             "⌫" => {
-                self.precise = None;
                 self.result = None;
                 self.expression.pop();
             }
@@ -359,8 +353,7 @@ impl Scientific {
                 self.term(literal);
                 if self.expression == literal {
                     self.evaluated = false;
-                    self.precise = None;
-                    self.result = Some(evaluate(literal, self.angle));
+                    self.result = Some(self.evaluate_input(literal));
                 }
             }
 
@@ -386,14 +379,13 @@ impl Scientific {
             "−" => self.op("-"),
             "+" => self.op("+"),
             ")" => {
-                self.precise = None;
                 self.result = None;
                 self.expression.push(')');
             }
             "(" => self.term("("),
             "MC" => self.memory.clear(),
             "MR" => {
-                if let Some(&value) = self.memory.first() {
+                if let Some(value) = self.memory.first().cloned() {
                     self.load(value);
                 }
             }
@@ -410,7 +402,6 @@ impl Scientific {
             }
             _ => {
                 if self.result.take().is_some() {
-                    self.precise = None;
                     self.expression.clear();
                 }
                 if matches!(text, "." | ",") {
@@ -447,21 +438,20 @@ impl Scientific {
         }
     }
 
-    fn current_value(&self) -> Option<f64> {
+    fn current_value(&self) -> Option<D> {
         self.result
-            .and_then(Result::ok)
-            .or_else(|| evaluate(&crate::locale::math_input(&self.expression), self.angle).ok())
+            .clone()
+            .unwrap_or_else(|| self.evaluate_input(&self.expression))
+            .ok()
     }
 
-    fn load(&mut self, value: f64) {
-        self.expression = value.to_string();
-        self.precise = None;
-        self.result = None;
+    fn load(&mut self, value: D) {
+        self.expression = value.normalized().to_plain_string();
+        self.result = Some(Ok(value));
     }
 
     fn term(&mut self, text: &str) {
         if self.result.take().is_some() {
-            self.precise = None;
             self.expression.clear();
         }
         if self
@@ -475,11 +465,7 @@ impl Scientific {
 
     fn op(&mut self, text: &str) {
         if let Some(Ok(value)) = self.result.take() {
-            self.expression = self
-                .precise
-                .take()
-                .map(|x| x.normalized().to_plain_string())
-                .unwrap_or_else(|| value.to_string());
+            self.expression = value.normalized().to_plain_string();
         }
         if self.expression.is_empty() && text != "-" {
             self.expression.push('0');
@@ -487,20 +473,9 @@ impl Scientific {
         self.expression.push_str(text);
     }
 
-    fn evaluate_input(&mut self, expression: &str) -> Result<f64, &'static str> {
-        use bigdecimal::ToPrimitive;
+    fn evaluate_input(&self, expression: &str) -> Result<D, &'static str> {
         let input = crate::locale::math_input(expression);
-        self.precise = super::precise::compute(&super::normalize(&input), self.angle);
-        if let Some(v) = self
-            .precise
-            .as_ref()
-            .and_then(ToPrimitive::to_f64)
-            .filter(|v| v.is_finite())
-        {
-            return Ok(v);
-        }
-        self.precise = None;
-        evaluate(&input, self.angle)
+        precise::compute(&super::normalize(&input), self.angle).ok_or("Invalid input")
     }
 
     fn calculate(&mut self) {
@@ -514,13 +489,13 @@ impl Scientific {
         expression.extend(std::iter::repeat_n(')', opens.saturating_sub(closes)));
         self.expression = expression.clone();
         let result = self.evaluate_input(&expression);
-        if let Ok(value) = result {
+        if let Ok(value) = &result {
             if self
                 .history
                 .last()
                 .is_none_or(|(previous, _)| previous != &expression)
             {
-                self.history.push((expression, value));
+                self.history.push((expression, value.clone()));
             }
         }
         self.result = Some(result);
@@ -529,7 +504,6 @@ impl Scientific {
     fn prefix_binary(&mut self, function: &str) {
         if let Some(value) = self.current_value() {
             self.expression = format!("{function}({value};");
-            self.precise = None;
             self.result = None;
         }
     }
@@ -557,25 +531,14 @@ impl Scientific {
             }
         }
         if let Some(input) = self.current_value() {
-            let original = self.expression.clone();
-            let input = self
-                .precise
-                .take()
-                .map(|x| x.normalized().to_plain_string())
-                .unwrap_or_else(|| {
-                    if original.parse::<bigdecimal::BigDecimal>().is_ok() {
-                        original
-                    } else {
-                        input.to_string()
-                    }
-                });
+            let input = input.normalized().to_plain_string();
             self.expression = format!("{prefix}{input}{suffix}");
             self.evaluated = false;
-            self.result = Some(self.evaluate_input(&self.expression.clone()));
+            self.result = Some(self.evaluate_input(&self.expression));
         } else if self.expression.is_empty() {
             self.expression = format!("{prefix}0{suffix}");
             self.evaluated = false;
-            self.result = Some(evaluate(&self.expression, self.angle));
+            self.result = Some(self.evaluate_input(&self.expression));
         }
     }
 
@@ -634,12 +597,26 @@ mod tests {
         ] {
             calc.command(key);
         }
-        assert_eq!(calc.result, Some(Ok(1.)));
-        assert_eq!(calc.precise.unwrap().normalized().to_string(), "1");
+        assert_eq!(calc.result, Some(Ok(D::from(1))));
     }
 
     #[test]
+    fn memory_and_history_preserve_large_values() {
+        let mut c = Scientific::default();
+        for key in ["2", "xʸ", "100", "=", "MS", "C", "1", "M+", "C", "MR"] {
+            c.command(key);
+        }
+        let saved = c.history[0].1.clone();
+        assert_eq!(saved.to_plain_string(), "1267650600228229401496703205376");
+        assert_eq!(c.current_value().unwrap() - saved, 1);
+        for key in ["C", "1", "M−", "MR"] {
+            c.command(key);
+        }
+        assert_eq!(c.current_value().unwrap(), c.history[0].1);
+    }
+    #[test]
     fn scientific_sequences() {
+        use super::super::evaluate;
         for (expression, want) in [
             ("dms(12.5)", 12.3),
             ("degrees(12.3)", 12.5),
@@ -669,7 +646,14 @@ mod tests {
                 c.command(k);
             }
             assert!(
-                (c.current_value().unwrap_or(f64::NAN) - want).abs() < 1e-10,
+                (c.current_value()
+                    .unwrap()
+                    .to_string()
+                    .parse::<f64>()
+                    .unwrap()
+                    - want)
+                    .abs()
+                    < 1e-10,
                 "{keys}: {}",
                 c.expression
             );

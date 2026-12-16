@@ -4,7 +4,7 @@
 
 An independent Rust implementation of Windows Calculator, with a desktop GUI and a separate command-line expression evaluator.
 
-**Version:** 2.5.0 · **Desktop:** Windows x64
+**Version:** 2.6.0 · **Desktop:** Windows x64
 
 ## Download
 
@@ -13,6 +13,12 @@ Download a Windows x64 build from [Releases](https://github.com/wBaob/rust-expre
 ## Language
 
 The app follows the Windows display language automatically. Russian selects Russian. All other languages use English. Restart the app after changing the Windows display language. Earlier manual language selections are ignored.
+
+## Precision
+
+Standard shows up to 16 significant digits and Scientific shows up to 32. Both store decimal values in memory and history. Graphing evaluates expressions with the scientific engine and uses floating-point coordinates for drawing. Converters use decimal coefficients and exchange rates. The source data limits their accuracy. The separate command-line evaluator still uses binary floating point.
+
+Run `cargo run --release --features gui --example standard_probe` or replace `standard_probe` with `complex_probe` for local timings in nanoseconds. These measure calculation time and exclude drawing and history updates.
 
 ## Calculator modes
 

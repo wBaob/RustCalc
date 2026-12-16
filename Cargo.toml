@@ -1,6 +1,6 @@
 [package]
 name = "calculator"
-version = "2.5.1"
+version = "2.6.0"
 edition = "2021"
 description = "A graphical calculator for Windows and a command-line expression calculator"
 default-run = "calculator"
@@ -11,7 +11,10 @@ path = "src/gui/main.rs"
 required-features = ["gui"]
 
 [features]
-gui = ["dep:bigdecimal", "dep:getrandom", "dep:serde_json", "dep:raw-window-handle", "dep:image", "dep:eframe", "dep:chrono", "dep:meval", "dep:serde", "dep:ureq"]
+gui = ["dep:astro-float-num", "dep:bigdecimal", "dep:getrandom", "dep:serde_json", "dep:raw-window-handle", "dep:image", "dep:eframe", "dep:chrono", "dep:meval", "dep:serde", "dep:ureq"]
+
+[dependencies]
+astro-float-num = { version = "0.3", default-features = false, features = ["std"], optional = true }
 
 [dependencies.chrono]
 version = "0.4"
@@ -49,6 +52,7 @@ version = "0.6"
 optional = true
 
 [dependencies.serde_json]
+features=["arbitrary_precision"]
 version="1"
 optional=true
 
@@ -62,4 +66,8 @@ optional = true
 
 [[example]]
 name = "complex_probe"
+required-features = ["gui"]
+
+[[example]]
+name = "standard_probe"
 required-features = ["gui"]

@@ -1,4 +1,5 @@
 use crate::locale::tr;
+use bigdecimal::{BigDecimal as D, Zero};
 #[path = "advanced.rs"]
 mod advanced;
 #[path = "units.rs"]
@@ -160,12 +161,12 @@ impl Converter {
 #[derive(Clone, Copy)]
 struct Unit {
     name: &'static str,
-    factor: f64,
-    offset: f64,
+    factor: &'static str,
+    offset: &'static str,
 }
 
 impl Unit {
-    const fn new(name: &'static str, factor: f64, offset: f64) -> Self {
+    const fn new(name: &'static str, factor: &'static str, offset: &'static str) -> Self {
         Self {
             name,
             factor,
@@ -173,11 +174,40 @@ impl Unit {
         }
     }
 
-    fn convert(self, quantity: f64, to: Self) -> f64 {
-        (quantity * self.factor + self.offset - to.offset) / to.factor
+    fn convert(self, quantity: &D, to: Self) -> D {
+        if self.name == to.name {
+            return quantity.clone();
+        }
+        let from = if self.name == "Fahrenheit" {
+            (quantity - 32) * 5 / 9
+        } else {
+            quantity * dec(self.factor) + dec(self.offset)
+        };
+        if to.name == "Fahrenheit" {
+            from * 9 / 5 + 32
+        } else {
+            (from - dec(to.offset)) / dec(to.factor)
+        }
     }
 }
 
+fn dec(n: &str) -> D {
+    n.parse().expect("decimal constant")
+}
+fn magnitude(n: &D) -> i64 {
+    n.digits() as i64 - n.fractional_digit_count() - 1
+}
+fn rate_decimal<'de, T: serde::Deserializer<'de>>(des: T) -> Result<D, T::Error> {
+    let n = serde_json::Number::deserialize(des)?;
+    let d = n
+        .to_string()
+        .parse::<D>()
+        .map_err(serde::de::Error::custom)?;
+    if d.fractional_digit_count().unsigned_abs() > 512 || d.digits() > 512 {
+        return Err(serde::de::Error::custom("rate out of range"));
+    }
+    Ok(d)
+}
 struct Conversion {
     kind: Converter,
     input: String,
@@ -246,11 +276,9 @@ impl Conversion {
                     ..
                 } => self.edit("CE"),
                 egui::Event::Paste(text)
-                    if text
-                        .trim()
-                        .replace(',', ".")
-                        .parse::<f64>()
-                        .is_ok_and(f64::is_finite) =>
+                    if text.trim().replace(',', ".").parse::<D>().is_ok_and(|v| {
+                        v.fractional_digit_count().unsigned_abs() < 512 && v.digits() < 512
+                    }) =>
                 {
                     self.input = text.trim().replace(',', ".");
                 }
@@ -300,13 +328,14 @@ impl Conversion {
         } else {
             (self.source, self.target)
         };
-        let amount = self.input.parse().unwrap_or(0.);
+        let amount: D = self.input.parse().unwrap_or_default();
         let result = if money {
-            self.currency.convert(amount, a, b)
+            self.currency.convert(&amount, a, b)
         } else {
-            Some(kind.units()[a].convert(amount, kind.units()[b]))
+            Some(kind.units()[a].convert(&amount, kind.units()[b]))
         };
         let shown = result
+            .as_ref()
             .map(|v| {
                 if money {
                     currency_amount(v, &self.currency.rows[b].quote)
@@ -369,8 +398,8 @@ impl Conversion {
                     .interact(r, ui.id().with(("amount", i)), egui::Sense::click())
                     .clicked()
             {
-                if let Some(v) = result {
-                    self.input = v.to_string();
+                if let Some(v) = &result {
+                    self.input = v.normalized().to_plain_string();
                     self.reverse = !self.reverse;
                     self.replace = true;
                 }
@@ -442,11 +471,11 @@ impl Conversion {
                     })
                     .unwrap_or_default()
             };
-            if let Some(rate) = self.currency.convert(1., a, b) {
+            if let Some(rate) = self.currency.convert(&D::from(1), a, b) {
                 let rate = format!(
                     "1 {} = {} {}",
                     self.currency.rows[a].quote,
-                    crate::decimal(&fixed(rate, 4 + (-rate.log10()).max(0.) as usize)),
+                    crate::decimal(&fixed(&rate, 4 + (-magnitude(&rate)).max(0) as usize)),
                     self.currency.rows[b].quote
                 );
                 label(
@@ -576,7 +605,7 @@ fn suggestions(
     kind: Converter,
     source: usize,
     target: usize,
-    amount: f64,
+    amount: D,
     signed: bool,
 ) -> Vec<(String, &'static str)> {
     let list = kind.units();
@@ -586,29 +615,33 @@ fn suggestions(
         .filter(|(i, _)| *i != source && *i != target)
         .map(|(_, u)| {
             (
-                list[source].convert(amount, *u),
+                list[source].convert(&amount, *u),
                 units::abbreviation(u.name),
             )
         })
         .collect();
-    choices.sort_by(|(a, _), (b, _)| {
-        a.abs()
-            .log10()
-            .abs()
-            .total_cmp(&b.abs().log10().abs())
-            .then_with(|| b.total_cmp(a))
+    choices.sort_by_cached_key(|(v, _)| {
+        let a = v.abs();
+        let rank = if a.is_zero() {
+            D::new(1.into(), -2000)
+        } else if a < 1 {
+            D::from(1) / &a
+        } else {
+            a.clone()
+        };
+        (rank, std::cmp::Reverse(a))
     });
-    if amount == 0. && kind == Converter::Power {
+    if amount.is_zero() && kind == Converter::Power {
         choices.reverse();
     }
     choices
         .into_iter()
         .filter_map(|(v, u)| {
             let txt = fixed(
-                v,
-                if v.abs() < 100. {
+                &v,
+                if v.abs() < 100 {
                     2
-                } else if v.abs() < 1000. {
+                } else if v.abs() < 1000 {
                     1
                 } else {
                     0
@@ -618,36 +651,30 @@ fn suggestions(
         })
         .collect()
 }
-fn fixed(n: f64, places: usize) -> String {
-    let mut s = format!("{n:.places$}");
-    if s.contains('.') {
-        s.truncate(s.trim_end_matches('0').trim_end_matches('.').len());
-    }
-    if s == "-0" {
-        "0".into()
-    } else {
-        s
-    }
+fn fixed(n: &D, places: usize) -> String {
+    n.with_scale_round(places as i64, bigdecimal::RoundingMode::HalfEven)
+        .normalized()
+        .to_plain_string()
 }
-fn currency_amount(n: f64, code: &str) -> String {
+fn currency_amount(n: &D, code: &str) -> String {
     let decimals = match code {
         "JPY" | "KRW" | "VND" | "ISK" | "CLP" | "BIF" | "DJF" | "GNF" | "KMF" | "PYG" | "RWF"
         | "UGX" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
         "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
         _ => 2,
     };
-    if n != 0. && n.abs() < 1. {
-        fixed(n, decimals.max(4 + (-n.abs().log10()) as usize))
+    if !n.is_zero() && n.abs() < 1 {
+        fixed(n, decimals.max(4 + (-magnitude(n)) as usize))
     } else {
         fixed(n, decimals)
     }
 }
 // Windows UnitConverter.cpp selects precision from the entered digits and integer part.
-fn converted_value(n: f64, input: &str) -> String {
-    if n == 0. {
+fn converted_value(n: &D, input: &str) -> String {
+    if n.is_zero() {
         return "0".into();
     }
-    if !(1e-14..1e15).contains(&n.abs()) {
+    if !(-14..15).contains(&magnitude(n)) {
         return format!("{n:.6e}");
     }
     let input = if input.contains('.') {
@@ -660,10 +687,10 @@ fn converted_value(n: f64, input: &str) -> String {
         .filter(u8::is_ascii_digit)
         .count()
         .clamp(7, 15);
-    let whole = 1 + n.abs().log10().max(0.) as usize;
+    let whole = 1 + magnitude(n).max(0) as usize;
     fixed(
         n,
-        if n.abs() < 1e-6 {
+        if magnitude(n) < -6 {
             15
         } else {
             count.saturating_sub(whole)
@@ -705,7 +732,8 @@ struct Rate {
     symbol: String,
     quote: String,
     date: String,
-    rate: f64,
+    #[serde(deserialize_with = "rate_decimal")]
+    rate: D,
 }
 
 type RateResult = Result<Vec<Rate>, ureq::Error>;
@@ -751,8 +779,12 @@ impl CurrencyData {
         }
     }
 
-    fn convert(&self, value: f64, source: usize, dest: usize) -> Option<f64> {
-        Some(value * (self.rows.get(dest)?.rate / self.rows.get(source)?.rate))
+    fn convert(&self, value: &D, source: usize, dest: usize) -> Option<D> {
+        let divisor = &self.rows.get(source)?.rate;
+        if divisor.is_zero() {
+            return None;
+        }
+        Some(value * &self.rows.get(dest)?.rate / divisor)
     }
 
     fn rate_date(&self, source: usize, dest: usize) -> Option<&str> {
@@ -775,7 +807,8 @@ fn windows_rates() -> Option<Vec<Rate>> {
         #[serde(rename = "An")]
         code: String,
         #[serde(rename = "Rt")]
-        value: f64,
+        #[serde(deserialize_with = "rate_decimal")]
+        value: D,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
@@ -806,14 +839,14 @@ fn windows_rates() -> Option<Vec<Rate>> {
     for c in metadata {
         if let Some(q) = quotes
             .iter()
-            .find(|q| q.code == c.currency_code && q.value.is_finite() && q.value > 0.)
+            .find(|q| q.code == c.currency_code && q.value > 0)
         {
             rows.push(Rate {
                 label: format!("{} - {}", c.country_name, c.currency_name),
                 symbol: c.currency_symbol,
                 quote: c.currency_code,
                 date: date.clone(),
-                rate: q.value,
+                rate: q.value.clone(),
             });
         }
     }
@@ -849,7 +882,7 @@ fn fetch_rates() -> RateResult {
         .call()?
         .body_mut()
         .read_json()?;
-    rows.retain(|r| r.rate.is_finite() && r.rate > 0.0 && !r.quote.eq_ignore_ascii_case("USD"));
+    rows.retain(|r| r.rate > 0 && !r.quote.eq_ignore_ascii_case("USD"));
     rows.sort_by(|a, b| a.quote.cmp(&b.quote));
     if let Some(pos) = rows.iter().position(|r| r.quote == "KZT") {
         let local = rows.remove(pos);
@@ -861,7 +894,7 @@ fn fetch_rates() -> RateResult {
             label: String::new(),
             symbol: String::new(),
             quote: "USD".into(),
-            rate: 1.0,
+            rate: D::from(1),
             date: String::new(),
         },
     );
@@ -1206,7 +1239,8 @@ fn describe_difference(from: NaiveDate, to: NaiveDate) -> String {
 
 pub(super) fn format_value(value: f64) -> String {
     if value.is_finite() {
-        super::calculator::format_number(value).replace(',', ".")
+        super::calculator::format_number(&value.to_string().parse().unwrap_or_default())
+            .replace(',', ".")
     } else {
         "Overflow".into()
     }
@@ -1252,11 +1286,11 @@ mod tests {
             .iter()
             .find(|u| u.name == "Meters")
             .unwrap();
-        assert_eq!(foot.convert(1.0, *meter), 0.3048);
+        assert_eq!(foot.convert(&D::from(1), *meter), dec("0.3048"));
         let c = Converter::Temperature.units()[0];
         let f = Converter::Temperature.units()[1];
-        assert!((c.convert(100.0, f) - 212.0).abs() < 1e-10);
-        assert!((f.convert(-40.0, c) + 40.0).abs() < 1e-10);
+        assert_eq!(c.convert(&D::from(100), f), 212);
+        assert_eq!(f.convert(&D::from(-40), c), -40);
     }
 
     #[test]
@@ -1276,19 +1310,19 @@ mod tests {
                     symbol: String::new(),
                     quote: "EUR".into(),
                     date: "2026-12-10".into(),
-                    rate: 0.8,
+                    rate: dec("0.8"),
                 },
                 Rate {
                     label: String::new(),
                     symbol: String::new(),
                     quote: "GBP".into(),
                     date: "2026-12-11".into(),
-                    rate: 0.7,
+                    rate: dec("0.7"),
                 },
             ],
             ..Default::default()
         };
-        assert!((data.convert(100.0, 0, 1).unwrap() - 87.5).abs() < 1e-10);
+        assert_eq!(data.convert(&D::from(100), 0, 1).unwrap(), dec("87.5"));
         assert_eq!(data.rate_date(0, 1), Some("2026-12-10"));
     }
 
@@ -1309,15 +1343,16 @@ mod tests {
                 for to in units {
                     pairs += 1;
                     for x in [0., 0.000001, 1., 7., 12345.678, 1e10] {
-                        let converted = from.convert(x, *to);
-                        let back = to.convert(converted, *from);
+                        let x = dec(&x.to_string());
+                        let converted = from.convert(&x, *to);
+                        let back = to.convert(&converted, *from);
                         assert!(
-                            (x - back).abs() < 1e-11 * x.max(1.),
+                            (&x - back).abs() < dec("1e-60"),
                             "{} {} {x}",
                             from.name,
                             to.name
                         );
-                        assert!(!converted_value(converted, &x.to_string()).is_empty());
+                        assert!(!converted_value(&converted, &x.to_string()).is_empty());
                     }
                 }
             }
@@ -1346,17 +1381,18 @@ mod tests {
         for a in 0..n {
             for b in 0..n {
                 for amount in [0., 0.01, 1., 7., 10000.] {
-                    let v = data.convert(amount, a, b).unwrap();
-                    assert!(v.is_finite());
-                    let back = data.convert(v, b, a).unwrap();
-                    assert!((amount - back).abs() < 1e-12 * amount.max(1.));
+                    let amount = dec(&amount.to_string());
+                    let v = data.convert(&amount, a, b).unwrap();
+
+                    let back = data.convert(&v, b, a).unwrap();
+                    assert!((amount - back).abs() < dec("1e-60"));
                 }
             }
         }
     }
     #[test]
     fn reference_dates_and_time() {
-        let suggestions = suggestions(Converter::Time, 4, 3, 1., false);
+        let suggestions = suggestions(Converter::Time, 4, 3, D::from(1), false);
         assert_eq!(
             &suggestions[..3],
             &[
@@ -1397,10 +1433,19 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            assert_eq!(units::TIME[i].convert(1., units::TIME[2]), seconds);
+            assert_eq!(
+                units::TIME[i].convert(&D::from(1), units::TIME[2]),
+                dec(&seconds.to_string())
+            );
         }
-        assert_eq!(converted_value(1f64.to_radians(), "1"), "0.017453");
-        assert_eq!(converted_value(1. / 3., "1"), "0.333333");
-        assert_eq!(converted_value(1.23456789, "1.23456789"), "1.23456789");
+        assert_eq!(
+            converted_value(&dec("0.017453292519943295"), "1"),
+            "0.017453"
+        );
+        assert_eq!(converted_value(&(D::from(1) / 3), "1"), "0.333333");
+        assert_eq!(
+            converted_value(&dec("1.23456789"), "1.23456789"),
+            "1.23456789"
+        );
     }
 }
