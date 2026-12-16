@@ -4,7 +4,7 @@
 
 An independent Rust implementation of Windows Calculator, with a desktop GUI and a separate command-line expression evaluator.
 
-**Version:** 2.6.0 · **Desktop:** Windows x64
+**Version:** 2.6.1 · **Desktop:** Windows x64
 
 ## Download
 

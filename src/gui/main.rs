@@ -31,25 +31,6 @@ enum Page {
 }
 
 impl Page {
-    fn restore() -> Self {
-        let Some(name) = locale::theme_path()
-            .and_then(|p| std::fs::read_to_string(p.with_file_name("mode.txt")).ok())
-        else {
-            return Self::Standard;
-        };
-        [
-            Self::Standard,
-            Self::Scientific,
-            Self::Graphing,
-            Self::Programmer,
-            Self::Date,
-        ]
-        .into_iter()
-        .chain(Converter::ALL.iter().copied().map(Self::Convert))
-        .find(|p| p.title() == name)
-        .unwrap_or_default()
-    }
-
     fn title(self) -> &'static str {
         match self {
             Self::Standard => "Standard",
@@ -273,14 +254,6 @@ impl App {
     fn change_page(&mut self, page: Page) {
         if page == Page::Settings && self.page != Page::Settings {
             self.previous_page = self.page;
-        }
-        #[cfg(not(test))]
-        if page != Page::Settings && self.page != page {
-            if let Some(path) = locale::theme_path().map(|p| p.with_file_name("mode.txt")) {
-                if std::fs::create_dir_all(path.parent().unwrap()).is_ok() {
-                    let _ = std::fs::write(path, page.title());
-                }
-            }
         }
         self.page = page;
         self.menu = false;
@@ -1557,7 +1530,7 @@ fn main() -> eframe::Result {
             }
             configure_fonts(&creation.egui_ctx);
             Ok(Box::new(App {
-                page: Page::restore(),
+                page: Page::Standard,
                 theme: match locale::theme_path()
                     .and_then(|p| std::fs::read_to_string(p).ok())
                     .as_deref()

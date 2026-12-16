@@ -2,6 +2,10 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
+## [2.6.1](https://github.com/wBaob/Calculator-on-Rust/releases/tag/v2.6.1)
+
+- Open in Standard mode on every launch.
+
 ## [2.6.0](https://github.com/wBaob/Calculator-on-Rust/releases/tag/v2.6.0)
 
 - Preserve decimal values in memory, history, graphs and conversions.
