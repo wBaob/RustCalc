@@ -2,41 +2,41 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
-## [2.6.0](https://github.com/wBaob/rust-expression-calculator/releases/tag/v2.6.0)
+## [2.6.0](https://github.com/wBaob/Calculator-on-Rust/releases/tag/v2.6.0)
 
 - Preserve decimal values in memory, history, graphs and conversions.
 - Extend scientific calculations to 32 significant digits and add reproducible benchmarks.
 
-## [2.5.0](https://github.com/wBaob/rust-expression-calculator/commit/fe286c7fc34ad44da00ce2c9f918a370ad6ede91)
+## [2.5.0](https://github.com/wBaob/Calculator-on-Rust/commit/fe286c7fc34ad44da00ce2c9f918a370ad6ede91)
 
 - Aligned converter data, date arithmetic and calculator keypads with Windows Calculator.
 - Added local Windows currency table support with a fallback provider.
 - Improved scientific calculations and added keypad regression tests.
 
-## [2.4.0](https://github.com/wBaob/rust-expression-calculator/commit/d0457ac8e7bd436cbd50648bd8e7833af9921482)
+## [2.4.0](https://github.com/wBaob/Calculator-on-Rust/commit/d0457ac8e7bd436cbd50648bd8e7833af9921482)
 
 - Matched the 320 × 500 window, Settings and persistent navigation scrollbar.
 
-## [2.3.0](https://github.com/wBaob/rust-expression-calculator/commit/4ddabf96fe981325ef4db6a23c11000324ff4825)
+## [2.3.0](https://github.com/wBaob/Calculator-on-Rust/commit/4ddabf96fe981325ef4db6a23c11000324ff4825)
 
 - Refined the compact layout across calculator modes and converters.
 
-## [2.2.0](https://github.com/wBaob/rust-expression-calculator/commit/0c0fd9bff0552ab9881a2269560090da67c582a7)
+## [2.2.0](https://github.com/wBaob/Calculator-on-Rust/commit/0c0fd9bff0552ab9881a2269560090da67c582a7)
 
 - Updated the Windows-style title bar, Standard keypad layout and icons.
 
-## [2.1.0](https://github.com/wBaob/rust-expression-calculator/commit/0527eb530e4862188f1222cef63d54b0f21c3eed)
+## [2.1.0](https://github.com/wBaob/Calculator-on-Rust/commit/0527eb530e4862188f1222cef63d54b0f21c3eed)
 
 - Added Russian controls and automatic Windows display language detection.
 
-## [2.0.0](https://github.com/wBaob/rust-expression-calculator/commit/861818a4d446d2676ca1dc0a4c3551dd87d206a6)
+## [2.0.0](https://github.com/wBaob/Calculator-on-Rust/commit/861818a4d446d2676ca1dc0a4c3551dd87d206a6)
 
 - Rebuilt the desktop calculator around the Windows 11 reference.
 
-## [1.1.0](https://github.com/wBaob/rust-expression-calculator/commit/21fa5603f645028efb041de1ced85a6a9e8d7276)
+## [1.1.0](https://github.com/wBaob/Calculator-on-Rust/commit/21fa5603f645028efb041de1ced85a6a9e8d7276)
 
 - Added a desktop calculator with history and memory.
 
-## [1.0.0](https://github.com/wBaob/rust-expression-calculator/commit/7c594303fc3f6108d171897c291982faec9bca83)
+## [1.0.0](https://github.com/wBaob/Calculator-on-Rust/commit/7c594303fc3f6108d171897c291982faec9bca83)
 
 - Initial command-line calculator in Rust.

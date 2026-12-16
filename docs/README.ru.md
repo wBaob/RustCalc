@@ -8,7 +8,7 @@
 
 ## Загрузка
 
-[Скачать калькулятор для Windows x64](https://github.com/wBaob/rust-expression-calculator/releases/latest/download/calculator-windows-x64.exe). Запустите EXE, установка не требуется. [Описание выпуска](https://github.com/wBaob/rust-expression-calculator/releases/latest).
+[Скачать калькулятор для Windows x64](https://github.com/wBaob/Calculator-on-Rust/releases/latest/download/calculator-windows-x64.exe). Запустите EXE, установка не требуется. [Описание выпуска](https://github.com/wBaob/Calculator-on-Rust/releases/latest).
 
 ## Язык
 
