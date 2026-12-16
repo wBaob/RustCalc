@@ -8,7 +8,7 @@ An independent Rust implementation of Windows Calculator, with a desktop GUI and
 
 ## Download
 
-[Download the Windows x64 calculator](https://github.com/wBaob/Calculator-on-Rust/releases/latest/download/calculator-windows-x64.exe) and run the EXE. No installation is required. [Release notes](https://github.com/wBaob/Calculator-on-Rust/releases/latest).
+[Download the Windows x64 calculator](https://github.com/wBaob/RustCalc/releases/latest/download/calculator-windows-x64.exe) and run the EXE. No installation is required. [Release notes](https://github.com/wBaob/RustCalc/releases/latest).
 
 ## Language
 
