@@ -1,6 +1,6 @@
 # Калькулятор для Windows · Rust
 
-[![English](https://img.shields.io/badge/README-English-555?style=flat-square)](../README.md)
+[English](../README.md)
 
 Независимая реализация калькулятора Windows на Rust с графическим интерфейсом и отдельным консольным вычислителем выражений.
 
@@ -8,7 +8,7 @@
 
 ## Загрузка
 
-Скачайте сборку для Windows x64 из [Releases](https://github.com/wBaob/rust-expression-calculator/releases), если она доступна, или соберите приложение по инструкции ниже. Для запуска готовой программы Rust не требуется.
+[Скачать калькулятор для Windows x64](https://github.com/wBaob/rust-expression-calculator/releases/latest/download/calculator-windows-x64.exe). Запустите EXE, установка не требуется. [Описание выпуска](https://github.com/wBaob/rust-expression-calculator/releases/latest).
 
 ## Язык
 
@@ -57,6 +57,7 @@ Cargo создаст файл `target/release/calculator-gui.exe`. Отдель�
 ```text
 src/main.rs     Консольный вычислитель
 src/gui/        Графическое приложение и ресурсы
+examples/       Замеры скорости вычислений
 docs/           Документация на русском
 licenses/       Лицензия и уведомления сторонних компонентов
 Cargo.toml      Манифест проекта

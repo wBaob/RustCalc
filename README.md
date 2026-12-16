@@ -1,6 +1,6 @@
 # Calculator for Windows · Rust
 
-[![Русский](https://img.shields.io/badge/README-Русский-555?style=flat-square)](docs/README.ru.md)
+[Русский](docs/README.ru.md)
 
 An independent Rust implementation of Windows Calculator, with a desktop GUI and a separate command-line expression evaluator.
 
@@ -8,7 +8,7 @@ An independent Rust implementation of Windows Calculator, with a desktop GUI and
 
 ## Download
 
-Download a Windows x64 build from [Releases](https://github.com/wBaob/rust-expression-calculator/releases), if available, or build from source using the instructions below. Running a prebuilt executable does not require Rust.
+[Download the Windows x64 calculator](https://github.com/wBaob/rust-expression-calculator/releases/latest/download/calculator-windows-x64.exe) and run the EXE. No installation is required. [Release notes](https://github.com/wBaob/rust-expression-calculator/releases/latest).
 
 ## Language
 
@@ -57,6 +57,7 @@ Icons, unit labels, conversion factors and navigation glyphs are adapted from [M
 ```text
 src/main.rs     CLI expression evaluator
 src/gui/        Desktop application and embedded assets
+examples/       Calculation benchmarks
 docs/           Russian documentation
 licenses/       Third-party license and notices
 Cargo.toml      Package manifest

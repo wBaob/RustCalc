@@ -2,6 +2,11 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
+## [2.6.0](https://github.com/wBaob/rust-expression-calculator/releases/tag/v2.6.0)
+
+- Preserve decimal values in memory, history, graphs and conversions.
+- Extend scientific calculations to 32 significant digits and add reproducible benchmarks.
+
 ## [2.5.0](https://github.com/wBaob/rust-expression-calculator/commit/fe286c7fc34ad44da00ce2c9f918a370ad6ede91)
 
 - Aligned converter data, date arithmetic and calculator keypads with Windows Calculator.
