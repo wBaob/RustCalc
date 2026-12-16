@@ -1,5 +1,7 @@
 #[path = "graph.rs"]
 mod graph;
+#[path = "precise.rs"]
+mod precise;
 #[path = "programmer.rs"]
 mod programmer;
 #[path = "scientific.rs"]

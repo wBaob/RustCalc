@@ -890,8 +890,10 @@ impl App {
                 "https://github.com/microsoft/calculator",
             );
             ui.collapsing(tr("Microsoft Calculator license"), |ui| {
-                ui.label(include_str!("../../LICENSE-MICROSOFT-CALCULATOR"));
-                ui.label(include_str!("../../NOTICE-MICROSOFT-CALCULATOR.txt"));
+                ui.label(include_str!("../../licenses/LICENSE-MICROSOFT-CALCULATOR"));
+                ui.label(include_str!(
+                    "../../licenses/NOTICE-MICROSOFT-CALCULATOR.txt"
+                ));
             });
         }
         ui.add_space(17.);

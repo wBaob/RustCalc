@@ -59,3 +59,7 @@ optional=true
 [dependencies.bigdecimal]
 version = "0.4"
 optional = true
+
+[[example]]
+name = "complex_probe"
+required-features = ["gui"]

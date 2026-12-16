@@ -7,6 +7,7 @@ use eframe::egui::{self, Align2, Key, Pos2, Rect, Ui, Vec2};
 #[derive(Default)]
 pub(crate) struct Scientific {
     expression: String,
+    precise: Option<bigdecimal::BigDecimal>,
     result: Option<Result<f64, &'static str>>,
     angle: Angle,
     secondary: bool,
@@ -45,11 +46,14 @@ impl Scientific {
                 },
                 egui::Event::Paste(t) => {
                     self.expression = t.chars().take(512).collect();
+                    self.precise = None;
                     self.result = None;
                 }
                 egui::Event::Copy => ui.ctx().copy_text(
-                    self.current_value()
-                        .map(format_value)
+                    self.precise
+                        .as_ref()
+                        .map(super::precise::display)
+                        .or_else(|| self.current_value().map(format_value))
                         .unwrap_or_else(|| self.expression.clone()),
                 ),
                 _ => {}
@@ -71,15 +75,22 @@ impl Scientific {
         }
         let display = match self.result {
             Some(Ok(v)) if self.fixed => format!("{v:.12e}"),
-            Some(Ok(v)) => crate::decimal(&format_value(v)),
+            Some(Ok(v)) => crate::decimal(
+                &self
+                    .precise
+                    .as_ref()
+                    .map(super::precise::display)
+                    .unwrap_or_else(|| format_value(v)),
+            ),
             Some(Err(e)) => tr(e).into(),
             None if self.expression.is_empty() => "0".into(),
             None => crate::decimal(&self.expression),
         };
-        let size = (width / (display.chars().count().max(1) as f32 * 0.58)).clamp(14.0, 26.0);
+        let size =
+            ((width - 18.) / (display.chars().count().max(1) as f32 * 0.59)).clamp(10.0, 24.0);
         label(
             ui,
-            rect(left, top + 16.0, width - 9., 42.0),
+            rect(left, top + 18.0, width - 11., 42.0),
             &display,
             semibold(size),
             palette.ink,
@@ -124,11 +135,12 @@ impl Scientific {
             }
         }
         ui.scope_builder(
-            egui::UiBuilder::new().max_rect(rect(left, top + 148.0, width, 29.0)),
+            egui::UiBuilder::new().max_rect(rect(left + 9., top + 147.0, width - 9., 29.0)),
             |ui| {
                 ui.style_mut().override_font_id = Some(font(12.));
                 ui.spacing_mut().button_padding = Vec2::new(9., 6.);
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 16.;
                     ui.menu_button(
                         format!("\u{f892}   {}   \u{e70d}", tr("Trigonometry")),
                         |ui| {
@@ -320,6 +332,7 @@ impl Scientific {
         match text {
             "=" => self.calculate(),
             "CE" => {
+                self.precise = None;
                 self.result = None;
                 let end = self
                     .expression
@@ -331,10 +344,12 @@ impl Scientific {
                 }
             }
             "C" => {
+                self.precise = None;
                 self.result = None;
                 self.expression.clear();
             }
             "⌫" => {
+                self.precise = None;
                 self.result = None;
                 self.expression.pop();
             }
@@ -344,6 +359,7 @@ impl Scientific {
                 self.term(literal);
                 if self.expression == literal {
                     self.evaluated = false;
+                    self.precise = None;
                     self.result = Some(evaluate(literal, self.angle));
                 }
             }
@@ -370,6 +386,7 @@ impl Scientific {
             "−" => self.op("-"),
             "+" => self.op("+"),
             ")" => {
+                self.precise = None;
                 self.result = None;
                 self.expression.push(')');
             }
@@ -393,6 +410,7 @@ impl Scientific {
             }
             _ => {
                 if self.result.take().is_some() {
+                    self.precise = None;
                     self.expression.clear();
                 }
                 if matches!(text, "." | ",") {
@@ -437,11 +455,13 @@ impl Scientific {
 
     fn load(&mut self, value: f64) {
         self.expression = value.to_string();
+        self.precise = None;
         self.result = None;
     }
 
     fn term(&mut self, text: &str) {
         if self.result.take().is_some() {
+            self.precise = None;
             self.expression.clear();
         }
         if self
@@ -455,12 +475,32 @@ impl Scientific {
 
     fn op(&mut self, text: &str) {
         if let Some(Ok(value)) = self.result.take() {
-            self.expression = value.to_string();
+            self.expression = self
+                .precise
+                .take()
+                .map(|x| x.normalized().to_plain_string())
+                .unwrap_or_else(|| value.to_string());
         }
         if self.expression.is_empty() && text != "-" {
             self.expression.push('0');
         }
         self.expression.push_str(text);
+    }
+
+    fn evaluate_input(&mut self, expression: &str) -> Result<f64, &'static str> {
+        use bigdecimal::ToPrimitive;
+        let input = crate::locale::math_input(expression);
+        self.precise = super::precise::compute(&super::normalize(&input), self.angle);
+        if let Some(v) = self
+            .precise
+            .as_ref()
+            .and_then(ToPrimitive::to_f64)
+            .filter(|v| v.is_finite())
+        {
+            return Ok(v);
+        }
+        self.precise = None;
+        evaluate(&input, self.angle)
     }
 
     fn calculate(&mut self) {
@@ -472,7 +512,8 @@ impl Scientific {
         let opens = expression.chars().filter(|&ch| ch == '(').count();
         let closes = expression.chars().filter(|&ch| ch == ')').count();
         expression.extend(std::iter::repeat_n(')', opens.saturating_sub(closes)));
-        let result = evaluate(&crate::locale::math_input(&expression), self.angle);
+        self.expression = expression.clone();
+        let result = self.evaluate_input(&expression);
         if let Ok(value) = result {
             if self
                 .history
@@ -488,6 +529,7 @@ impl Scientific {
     fn prefix_binary(&mut self, function: &str) {
         if let Some(value) = self.current_value() {
             self.expression = format!("{function}({value};");
+            self.precise = None;
             self.result = None;
         }
     }
@@ -515,12 +557,21 @@ impl Scientific {
             }
         }
         if let Some(input) = self.current_value() {
+            let original = self.expression.clone();
+            let input = self
+                .precise
+                .take()
+                .map(|x| x.normalized().to_plain_string())
+                .unwrap_or_else(|| {
+                    if original.parse::<bigdecimal::BigDecimal>().is_ok() {
+                        original
+                    } else {
+                        input.to_string()
+                    }
+                });
             self.expression = format!("{prefix}{input}{suffix}");
             self.evaluated = false;
-            self.result = Some(evaluate(
-                &crate::locale::math_input(&self.expression),
-                self.angle,
-            ));
+            self.result = Some(self.evaluate_input(&self.expression.clone()));
         } else if self.expression.is_empty() {
             self.expression = format!("{prefix}0{suffix}");
             self.evaluated = false;
@@ -569,6 +620,24 @@ pub(super) fn key_face(text: &str, tone: Tone) -> crate::Face<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keeps_large_product_when_chaining() {
+        let mut calc = Scientific::default();
+        for key in [
+            "123456789",
+            "×",
+            "987654321",
+            "=",
+            "−",
+            "121932631112635268",
+            "=",
+        ] {
+            calc.command(key);
+        }
+        assert_eq!(calc.result, Some(Ok(1.)));
+        assert_eq!(calc.precise.unwrap().normalized().to_string(), "1");
+    }
+
     #[test]
     fn scientific_sequences() {
         for (expression, want) in [
