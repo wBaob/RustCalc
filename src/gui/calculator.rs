@@ -17,14 +17,46 @@ impl Operator {
     }
 
     fn apply(self, left: f64, right: f64) -> Result<f64, &'static str> {
-        checked(match self {
-            Self::Add => left + right,
-            Self::Subtract => left - right,
-            Self::Multiply => left * right,
-            Self::Divide if left == 0.0 && right == 0.0 => return Err("Result is undefined"),
-            Self::Divide if right == 0.0 => return Err("Cannot divide by zero"),
-            Self::Divide => left / right,
-        })
+        // Quarter units below 2^24 need at most 26 bits each. Their products
+        // fit in 52 bits, and division by a power of two only shifts the exponent.
+        let exact = |x: f64| x.abs() < 16_777_216.0 && (x * 4.).fract() == 0.;
+        if exact(left) && exact(right) {
+            match self {
+                Self::Add => return Ok(left + right),
+                Self::Subtract => return Ok(left - right),
+                Self::Multiply => return Ok(left * right),
+                Self::Divide if right != 0. && right.to_bits() & ((1_u64 << 52) - 1) == 0 => {
+                    return Ok(left / right)
+                }
+                Self::Divide => {}
+            }
+        }
+        self.decimal_apply(left, right)
+    }
+
+    fn decimal_apply(self, left: f64, right: f64) -> Result<f64, &'static str> {
+        use bigdecimal::{BigDecimal, ToPrimitive};
+        if matches!(self, Self::Divide) && right == 0.0 {
+            return Err(if left == 0.0 {
+                "Result is undefined"
+            } else {
+                "Cannot divide by zero"
+            });
+        }
+        // Start with the shortest decimal representation of each operand.
+        let decimal = |x: f64| {
+            x.to_string()
+                .parse::<BigDecimal>()
+                .map_err(|_| "Invalid input")
+        };
+        let (a, b) = (decimal(left)?, decimal(right)?);
+        let value = match self {
+            Self::Add => a + b,
+            Self::Subtract => a - b,
+            Self::Multiply => a * b,
+            Self::Divide => a / b,
+        };
+        checked(value.to_f64().ok_or("Overflow")?)
     }
 }
 
@@ -311,15 +343,20 @@ impl Calculator {
             .map_or_else(|| format_number(value), str::to_owned);
         let (expression, result) = match action {
             Action::Percent => {
-                let right = value / 100.0;
+                let right = Operator::Divide.apply(value, 100.0);
                 let result = match self.pending {
-                    Some((left, Operator::Add | Operator::Subtract)) => left * right,
+                    Some((left, Operator::Add | Operator::Subtract)) => {
+                        right.and_then(|v| Operator::Multiply.apply(left, v))
+                    }
                     Some((_, Operator::Multiply | Operator::Divide)) => right,
-                    None => 0.0,
+                    None => Ok(0.0),
                 };
-                (format_number(result), checked(result))
+                (result.map(format_number).unwrap_or_default(), result)
             }
-            Action::Square => (format!("sqr({operand})"), checked(value * value)),
+            Action::Square => (
+                format!("sqr({operand})"),
+                Operator::Multiply.apply(value, value),
+            ),
             Action::Root => (format!("√({operand})"), checked(value.sqrt())),
             Action::Inverse => (format!("1/({operand})"), Operator::Divide.apply(1.0, value)),
             _ => unreachable!(),
@@ -344,17 +381,17 @@ impl Calculator {
         };
         let previous = self.memory.unwrap_or(0.0);
         let updated = match action {
-            Action::MemoryAdd => previous + value,
-            Action::MemorySubtract => previous - value,
+            Action::MemoryAdd => Operator::Add.apply(previous, value),
+            Action::MemorySubtract => Operator::Subtract.apply(previous, value),
             Action::MemoryStore => {
                 if let Some(previous) = self.memory {
                     self.saved_memory.insert(0, previous);
                 }
-                value
+                Ok(value)
             }
             _ => unreachable!(),
         };
-        match checked(updated) {
+        match updated {
             Ok(updated) => self.memory = Some(updated),
             Err(message) => self.error(message),
         }
@@ -392,6 +429,26 @@ pub fn format_number(value: f64) -> String {
 mod tests {
     use super::{Action::*, Calculator, Operator::*};
 
+    #[test]
+    fn fast_path_matches_decimal() {
+        use super::Operator::*;
+        for a in [-16_777_215.75, -1., 0., 0.1, 0.25, 12.5, 16_777_216.] {
+            for b in [-4., -0.25, 0., 0.1, 0.5, 3., 8., 16_777_215.75] {
+                for op in [Add, Subtract, Multiply, Divide] {
+                    assert_eq!(op.apply(a, b), op.decimal_apply(a, b), "{a} {op:?} {b}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn decimal_operations_cancel_exactly() {
+        use super::Operator;
+        let sum = Operator::Add.apply(0.1, 0.2).unwrap();
+        assert_eq!(Operator::Subtract.apply(sum, 0.3), Ok(0.));
+        assert_eq!(Operator::Multiply.apply(0.1, 0.2), Ok(0.02));
+        assert_eq!(Operator::Divide.apply(0.3, 0.1), Ok(3.));
+    }
     #[test]
     fn displays_the_applied_percent_and_nested_root_in_the_equation() {
         let mut calculator = Calculator::default();
