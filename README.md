@@ -46,6 +46,23 @@ cargo build --locked --release --features gui --bin calculator-gui
 
 Cargo writes the desktop executable to `target/release/calculator-gui.exe`. The separate CLI evaluates expressions with precedence and parentheses. Run `cargo run --quiet -- "(2 + 3) * 4"`. In the CLI, `%` means remainder.
 
+## Test results and performance
+
+Version 2.6.0 passed **31 tests** (4 CLI and 27 GUI), with zero failures or skips. The suite covers decimal memory and history, graph calculations, and unit and currency conversions.
+
+Rust ran faster on all 19 measured expressions, by **10.22–18.56× in Standard** and **3.33–74.87× in Scientific**. All 15 Scientific results matched both engines and the mpmath reference at 32 significant digits.
+
+Selected median times are in microseconds per expression. The comparison used a standalone build of Microsoft's Ratpack engine and excludes window startup, rendering, and history updates.
+
+| Expression | Ratpack, µs | Rust, µs | Speedup |
+| --- | ---: | ---: | ---: |
+| 123456789 × 987654321 | 0.230 | 0.026 | 8.66× |
+| 2¹⁰⁰ | 72.727 | 0.971 | 74.87× |
+| √2 | 299.824 | 4.944 | 60.65× |
+| sin(37°) | 48.925 | 11.070 | 4.42× |
+| ln(3) | 45.170 | 13.193 | 3.42× |
+| (42 + 7) × 3 ÷ 5 − 7 | 3.438 | 0.263 | 13.06× |
+
 ## Scope and credits
 
 This independent Rust implementation uses Windows Calculator 11.2607.0.0 as its reference. It uses floating-point arithmetic, numeric graph plotting and a fallback exchange-rate provider. Precision, graph analysis, advanced layouts and some shortcuts differ from the Windows app.
