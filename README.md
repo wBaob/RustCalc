@@ -63,6 +63,19 @@ Selected median times are in microseconds per expression. The comparison used a 
 | ln(3) | 42.112 | 12.741 | 3.31× |
 | (42 + 7) × 3 ÷ 5 − 7 | 3.543 | 0.279 | 12.71× |
 
+### App startup and response
+
+RustCalc 2.6.1 and installed Windows Calculator 11.2607.0.0 ran on the same AMD Ryzen 5 PRO 5650G PC with Windows 11 Pro (build 26200). Times are in milliseconds, with the minimum and maximum in parentheses.
+
+| Action | Windows Calculator, ms | RustCalc, ms |
+| --- | ---: | ---: |
+| Startup | 334.5 (299.0–368.0) | 278.5 (258.0–2715.0) |
+| 12 345 + 6 789 | 45.8 (26.3–53.2) | 24.2 (18.8–29.1) |
+| 12 345 × 6 789 | 47.9 (26.6–51.5) | 24.3 (18.7–26.6) |
+| 123 456 789 ÷ 9 | 48.0 (25.9–59.9) | 21.8 (18.5–26.3) |
+
+Startup used 10 launches per app with process exit between attempts. Timing ran from the launch command until a window titled Calculator was detected. Response used 20 timed trials per expression in Standard mode after warm-up. Timing ran from sending Enter until the first detected change in the on-screen result area. The result was checked via the clipboard after each trial. Response timing includes screen capture overhead.
+
 ## Scope and credits
 
 This independent Rust implementation uses Windows Calculator 11.2607.0.0 as its reference. It uses floating-point arithmetic, numeric graph plotting and a fallback exchange-rate provider. Precision, graph analysis, advanced layouts and some shortcuts differ from the Windows app.
