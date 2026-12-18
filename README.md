@@ -76,6 +76,29 @@ RustCalc 2.6.1 and installed Windows Calculator 11.2607.0.0 ran on the same AMD 
 
 Startup used 10 launches per app with process exit between attempts. Timing ran from the launch command until a window titled Calculator was detected. Response used 20 timed trials per expression in Standard mode after warm-up. Timing ran from sending Enter until the first detected change in the on-screen result area. The result was checked via the clipboard after each trial. Response timing includes screen capture overhead.
 
+### Resource use and disk size
+
+| Metric | Windows Calculator | RustCalc 2.6.1 |
+| --- | ---: | ---: |
+| RAM working set, MiB | 110.44 | 118.01 |
+| Private committed memory, MiB | 77.70 | 104.83 |
+| Idle CPU, % of one logical core | 0.16 | 0.00 |
+| Allocated on disk, MiB | 18.62 | 16.87 |
+
+Memory and CPU were measured while the Standard window was active, in two 10-second idle intervals per app. The table reports medians. A reading of 0.00% means the process CPU counter did not increase during the short observation. Disk usage is the sum of allocated bytes for files in the main installed Windows Calculator package and the allocated bytes for the published RustCalc desktop EXE. Shared system dependencies and user data are excluded. A cold boot and cache-controlled startup comparison is pending. The startup table above reports fresh processes in a running Windows session.
+
+### Scientific response and graph display
+
+| Action | Windows Calculator, ms | RustCalc 2.6.1, ms |
+| --- | ---: | ---: |
+| 12 345 × 6 789 + 5 | 47.6 | 24.3 |
+| 123 456 789 ÷ 9 + 5 | 47.7 | 24.5 |
+| 99 999 + 88 888 × 7 | 47.8 | 25.3 |
+| Plot x² | 101.9 | 57.1 |
+| Plot 2x + 1 | 96.7 | 58.7 |
+
+Times are medians. Scientific mode used 20 trials per expression from Enter until the result area changed, with each answer checked via the clipboard. Graphing used 10 trials per function from clicking the plot button after entering the formula until a colored curve became visible. Graph timings include switching views and drawing. Each app used its own graph scale. Both timings include screen capture.
+
 ## Scope and credits
 
 This independent Rust implementation uses Windows Calculator 11.2607.0.0 as its reference. It uses floating-point arithmetic, numeric graph plotting and a fallback exchange-rate provider. Precision, graph analysis, advanced layouts and some shortcuts differ from the Windows app.
