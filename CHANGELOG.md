@@ -2,6 +2,12 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
+## [2.6.3](https://github.com/wBaob/RustCalc/releases/tag/v2.6.3)
+
+- Cache graph samples for an unchanged viewport and expression, and reuse exact decimal literals and evaluation storage.
+- Load the converter font on demand and release graph samples when leaving Graphing.
+- Optimize supporting Windows and image libraries for smaller executable size.
+
 ## [2.6.2](https://github.com/wBaob/RustCalc/releases/tag/v2.6.2)
 
 - Reduce executable size with Thin LTO and symbol stripping.

@@ -1,6 +1,6 @@
 [package]
 name = "calculator"
-version = "2.6.2"
+version = "2.6.3"
 edition = "2021"
 description = "A graphical calculator for Windows and a command-line expression calculator"
 default-run = "calculator"
@@ -75,3 +75,32 @@ required-features = ["gui"]
 [profile.release]
 lto = "thin"
 strip = "symbols"
+
+# These libraries handle icons, platform integration and network data.
+# Keep the calculation engines and renderer at the normal optimization level.
+[profile.release.package.image]
+opt-level = "s"
+
+[profile.release.package.moxcms]
+opt-level = "s"
+
+[profile.release.package.windows]
+opt-level = "s"
+
+[profile.release.package.icu_normalizer]
+opt-level = "s"
+
+[profile.release.package.icu_properties]
+opt-level = "s"
+
+[profile.release.package.winit]
+opt-level = "s"
+
+[profile.release.package.eframe]
+opt-level = "s"
+
+[profile.release.package.egui-winit]
+opt-level = "s"
+
+[profile.release.package.accesskit_windows]
+opt-level = "s"

@@ -5,6 +5,7 @@ use crate::{font, rect, Palette};
 use bigdecimal::{BigDecimal as D, ToPrimitive};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use meval::Expr;
+use std::{borrow::Cow, cell::RefCell};
 
 pub(crate) struct Graph {
     equations: Vec<String>,
@@ -18,6 +19,7 @@ pub(crate) struct Graph {
     second: bool,
     settings: bool,
     copy_pending: bool,
+    samples: SampleCache,
 }
 impl Default for Graph {
     fn default() -> Self {
@@ -33,10 +35,66 @@ impl Default for Graph {
             second: false,
             settings: false,
             copy_pending: false,
+            samples: SampleCache::default(),
         }
     }
 }
+#[derive(PartialEq)]
+struct ViewportKey {
+    bounds: Rect,
+    center: [f64; 2],
+    half_width: f64,
+    angle: Angle,
+    russian: bool,
+}
+
+struct CachedSamples {
+    equation: String,
+    values: Vec<f64>,
+}
+
+#[derive(Default)]
+struct SampleCache {
+    viewport: Option<ViewportKey>,
+    // At most four cached curves. Other equations are sampled normally.
+    entries: [Option<CachedSamples>; 4],
+}
+
+impl SampleCache {
+    fn prepare(&mut self, viewport: ViewportKey) {
+        if self.viewport.as_ref() != Some(&viewport) {
+            self.entries = Default::default();
+            self.viewport = Some(viewport);
+        }
+    }
+
+    fn values(
+        &mut self,
+        index: usize,
+        equation: &str,
+        sample: impl FnOnce() -> Vec<f64>,
+    ) -> Cow<'_, [f64]> {
+        let Some(entry) = self.entries.get_mut(index) else {
+            return Cow::Owned(sample());
+        };
+        if entry
+            .as_ref()
+            .is_none_or(|cached| cached.equation != equation)
+        {
+            *entry = Some(CachedSamples {
+                equation: equation.to_owned(),
+                values: sample(),
+            });
+        }
+        Cow::Borrowed(&entry.as_ref().unwrap().values)
+    }
+}
+
 impl Graph {
+    pub(crate) fn release_samples(&mut self) {
+        self.samples = SampleCache::default();
+    }
+
     pub(crate) fn show(&mut self, ui: &mut Ui, palette: Palette) {
         let bounds = ui.max_rect();
         let right = bounds.right();
@@ -485,6 +543,16 @@ impl Graph {
         }
         let samples = bounds.width().clamp(180.0, 900.0) as usize;
         let pointer = ui.input(|i| i.pointer.hover_pos());
+        self.samples.prepare(ViewportKey {
+            bounds,
+            center: self.center,
+            half_width: self.half_width,
+            angle: self.angle,
+            russian: crate::russian(),
+        });
+        for entry in self.samples.entries.iter_mut().skip(self.equations.len()) {
+            *entry = None;
+        }
         for (i, text) in self.equations.iter().enumerate() {
             if let Some((eval, relation)) = graph_relation(text, self.angle) {
                 let to_world = |screen: Pos2| {
@@ -493,10 +561,13 @@ impl Graph {
                         self.center[1] - f64::from(screen.y - bounds.center().y) / scale_y,
                     )
                 };
-                draw_relation(&painter, bounds, color(i), relation, |screen| {
-                    let (x, y) = to_world(screen);
-                    eval(x, y)
+                let values = self.samples.values(i, text, || {
+                    relation_samples(bounds, |screen| {
+                        let (x, y) = to_world(screen);
+                        eval(x, y)
+                    })
                 });
+                draw_relation(&painter, bounds, color(i), relation, &values);
                 continue;
             }
             let Some((expression, vertical)) = graph_expression(text) else {
@@ -517,10 +588,13 @@ impl Graph {
                 continue;
             }
             let eval = |x| expression.at(angle, Some(x), None).unwrap_or(f64::NAN);
+            let sample_x = |count| xmin + (xmax - xmin) * count as f64 / samples as f64;
+            let values = self.samples.values(i, text, || {
+                (0..=samples).map(|count| eval(sample_x(count))).collect()
+            });
             let mut previous: Option<Pos2> = None;
-            for count in 0..=samples {
-                let x = xmin + (xmax - xmin) * count as f64 / samples as f64;
-                let y = eval(x);
+            for (count, &y) in values.iter().enumerate() {
+                let x = sample_x(count);
                 if y.is_finite() && (y - self.center[1]).abs() < half_height * 5.0 {
                     let p = point(x, y);
                     if let Some(before) = previous {
@@ -568,16 +642,20 @@ fn valid(input: &str, angle: Angle) -> bool {
 // from the source expression intact when sampling each point.
 struct Curve {
     expr: Expr,
-    text: String,
+    literals: Option<Vec<D>>,
+    stack: RefCell<Vec<D>>,
 }
 impl Curve {
     fn parse(text: &str) -> Option<Self> {
         if text.len() > 1024 {
             return None;
         }
+        let expr = text.parse().ok()?;
+        let literals = precise::graph_literals(&expr, text);
         Some(Self {
-            expr: text.parse().ok()?,
-            text: text.to_string(),
+            expr,
+            literals,
+            stack: RefCell::new(Vec::new()),
         })
     }
     fn supports(&self, x: bool, y: bool) -> bool {
@@ -592,7 +670,16 @@ impl Curve {
         let decimal = |v: f64| v.to_string().parse::<D>().ok();
         let x = x.and_then(decimal);
         let y = y.and_then(decimal);
-        precise::evaluate(&self.expr, &self.text, angle, x.as_ref(), y.as_ref())?.to_f64()
+        let mut literals = self.literals.as_ref()?.iter();
+        precise::evaluate_tokens(
+            &self.expr,
+            angle,
+            x.as_ref(),
+            y.as_ref(),
+            || literals.next().cloned(),
+            &mut self.stack.borrow_mut(),
+        )?
+        .to_f64()
     }
 }
 
@@ -673,22 +760,31 @@ fn graph_relation(input: &str, angle: Angle) -> Option<(impl Fn(f64, f64) -> f64
     None
 }
 
+const RELATION_CELLS: usize = 56;
+
+fn relation_samples(bounds: Rect, eval: impl Fn(Pos2) -> f64) -> Vec<f64> {
+    let cells = RELATION_CELLS;
+    let step = bounds.size() / cells as f32;
+    let point = |x: usize, y: usize| bounds.min + Vec2::new(x as f32 * step.x, y as f32 * step.y);
+    let mut values = vec![0.0; (cells + 1) * (cells + 1)];
+    for y in 0..=cells {
+        for x in 0..=cells {
+            values[y * (cells + 1) + x] = eval(point(x, y));
+        }
+    }
+    values
+}
+
 fn draw_relation(
     painter: &egui::Painter,
     bounds: Rect,
     color: Color32,
     relation: Relation,
-    eval: impl Fn(Pos2) -> f64,
+    values: &[f64],
 ) {
-    const CELLS: usize = 56;
+    const CELLS: usize = RELATION_CELLS;
     let step = bounds.size() / CELLS as f32;
     let point = |x: usize, y: usize| bounds.min + Vec2::new(x as f32 * step.x, y as f32 * step.y);
-    let mut values = vec![0.0; (CELLS + 1) * (CELLS + 1)];
-    for y in 0..=CELLS {
-        for x in 0..=CELLS {
-            values[y * (CELLS + 1) + x] = eval(point(x, y));
-        }
-    }
     let at = |x: usize, y: usize| values[y * (CELLS + 1) + x];
     let shaded = color.gamma_multiply(0.19);
     for y in 0..CELLS {
@@ -740,6 +836,57 @@ fn color(i: usize) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sample_cache_reuses_only_matching_viewport_and_expression() {
+        let mut cache = SampleCache::default();
+        let viewport = |center, angle, russian| ViewportKey {
+            bounds: Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 400.)),
+            center,
+            half_width: 10.,
+            angle,
+            russian,
+        };
+        cache.prepare(viewport([0., 0.], Angle::Radians, false));
+        assert_eq!(cache.values(0, "x^2", || vec![1., 2.]).as_ref(), &[1., 2.]);
+        cache.prepare(viewport([0., 0.], Angle::Radians, false));
+        assert_eq!(
+            cache.values(0, "x^2", || panic!("cached")).as_ref(),
+            &[1., 2.]
+        );
+        assert_eq!(cache.values(0, "x^3", || vec![3.]).as_ref(), &[3.]);
+        cache.prepare(viewport([1., 0.], Angle::Radians, false));
+        assert_eq!(cache.values(0, "x^3", || vec![4.]).as_ref(), &[4.]);
+        cache.prepare(viewport([1., 0.], Angle::Degrees, false));
+        assert_eq!(cache.values(0, "x^3", || vec![5.]).as_ref(), &[5.]);
+        cache.prepare(viewport([1., 0.], Angle::Degrees, true));
+        assert_eq!(cache.values(0, "x^3", || vec![6.]).as_ref(), &[6.]);
+        assert_eq!(cache.values(4, "x", || vec![7.]).as_ref(), &[7.]);
+    }
+
+    #[test]
+    fn prepared_graph_matches_regular_decimal_evaluation() {
+        for text in [
+            "9007199254740993 + x - 9007199254740992",
+            "sin(x)+1.23e-8",
+            "x^2 + y^2 - 4",
+            "1/(x-1)",
+        ] {
+            let curve = Curve::parse(text).unwrap();
+            for x in [-2.125, 0., 1., 123456.789] {
+                let d: D = x.to_string().parse().unwrap();
+                let y = D::from(2);
+                let expected =
+                    precise::evaluate(&curve.expr, text, Angle::Radians, Some(&d), Some(&y))
+                        .and_then(|v| v.to_f64());
+                assert_eq!(
+                    curve.at(Angle::Radians, Some(x), Some(2.)),
+                    expected,
+                    "{text} at {x}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn graph_keeps_digits_until_projection() {
         let (curve, _) = graph_expression("y=9007199254740993+x-9007199254740992").unwrap();

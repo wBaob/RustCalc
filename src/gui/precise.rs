@@ -343,10 +343,32 @@ pub(super) fn evaluate(
 ) -> Option<D> {
     // RPN preserves operand order. Read the original digits before f64 rounding.
     let mut literals = Literals(text.as_bytes());
-    let mut stack: Vec<D> = Vec::new();
+    evaluate_tokens(expr, angle, x, y, || literals.read(), &mut Vec::new())
+}
+
+// Graphs evaluate the same expression many times. Parse each literal once,
+// retaining the same exact decimal representation as the calculator.
+pub(super) fn graph_literals(expr: &meval::Expr, text: &str) -> Option<Vec<D>> {
+    let mut literals = Literals(text.as_bytes());
+    expr.iter()
+        .filter(|token| matches!(token, Number(_)))
+        .map(|_| literals.read())
+        .collect()
+}
+
+#[inline]
+pub(super) fn evaluate_tokens(
+    expr: &meval::Expr,
+    angle: Angle,
+    x: Option<&D>,
+    y: Option<&D>,
+    mut literal: impl FnMut() -> Option<D>,
+    stack: &mut Vec<D>,
+) -> Option<D> {
+    stack.clear();
     for token in expr.iter() {
         let value = match token {
-            Number(_) => literals.read()?,
+            Number(_) => literal()?,
             Var(name) if name == "x" => x?.clone(),
             Var(name) if name == "y" => y?.clone(),
             Var(name) if name == "pi" => D::new(PI.clone(), 64),

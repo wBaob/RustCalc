@@ -388,10 +388,11 @@ impl Calculator {
 }
 
 fn checked(value: D) -> Result<D, &'static str> {
-    if value.fractional_digit_count().unsigned_abs() > 20000 || value.digits() > 20000 {
+    let digits = value.digits();
+    if value.fractional_digit_count().unsigned_abs() > 20000 || digits > 20000 {
         return Err("Overflow");
     }
-    Ok(if value.digits() > 100 {
+    Ok(if digits > 100 {
         value.with_prec(100).normalized()
     } else {
         value

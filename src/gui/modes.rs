@@ -21,6 +21,9 @@ pub struct Modes {
 }
 
 impl Modes {
+    pub fn release_graph_samples(&mut self) {
+        self.graph.release_samples();
+    }
     #[cfg(test)]
     pub fn prepare_audit(&mut self) {
         self.converter.currency.started = true;

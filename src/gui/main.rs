@@ -113,6 +113,7 @@ enum Panel {
 #[derive(Default)]
 struct App {
     title_icon: Option<egui::TextureHandle>,
+    converter_font_loaded: bool,
     theme_open: bool,
     about_open: bool,
     theme_error: bool,
@@ -252,6 +253,9 @@ impl App {
     }
 
     fn change_page(&mut self, page: Page) {
+        if self.page == Page::Graphing && page != Page::Graphing {
+            self.modes.release_graph_samples();
+        }
         if page == Page::Settings && self.page != Page::Settings {
             self.previous_page = self.page;
         }
@@ -1044,6 +1048,10 @@ impl App {
         }
         let palette = Palette::new(dark);
         self.keyboard(ctx);
+        if matches!(self.page, Page::Convert(_)) && !self.converter_font_loaded {
+            self.converter_font_loaded = true;
+            load_converter_font(ctx);
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(palette.bg))
             .show(ctx, |ui| {
@@ -1386,7 +1394,6 @@ fn configure_fonts(ctx: &Context) {
     if let Some(root) = system_root {
         for (filename, label) in [
             ("segoeui.ttf", "segoe-ui"),
-            ("segoeuil.ttf", "segoe-light"),
             ("seguisb.ttf", "segoe-semibold"),
             ("SegoeIcons.ttf", "segoe-icons"),
         ] {
@@ -1405,7 +1412,7 @@ fn configure_fonts(ctx: &Context) {
         faces
     };
     let mut proportional = family("segoe-ui");
-    let light = family("segoe-light");
+    let light = fallback.clone();
     fonts
         .families
         .insert(FontFamily::Name("Light".into()), light);
@@ -1425,6 +1432,26 @@ fn configure_fonts(ctx: &Context) {
         .families
         .insert(FontFamily::Name("Calculator Icons".into()), icons);
     ctx.set_fonts(fonts);
+}
+
+// The light face is used exclusively by converter amounts.
+fn load_converter_font(ctx: &Context) {
+    use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+    let path = std::env::var_os("WINDIR")
+        .map(std::path::PathBuf::from)
+        .map(|root| root.join("Fonts").join("segoeuil.ttf"));
+    if let Some(data) = path.and_then(|path| std::fs::read(path).ok()) {
+        ctx.add_font(FontInsert::new(
+            "segoe-light",
+            FontData::from_owned(data),
+            vec![InsertFontFamily {
+                family: FontFamily::Name("Light".into()),
+                priority: FontPriority::Highest,
+            }],
+        ));
+        // The added font is active at the start of the next egui pass.
+        ctx.request_discard("load converter font");
+    }
 }
 
 #[cfg(windows)]
@@ -1560,6 +1587,32 @@ mod desktop_tests {
             },
             |ctx| app.render(ctx),
         )
+    }
+
+    #[test]
+    fn converter_font_loads_only_when_needed() {
+        let ctx = Context::default();
+        configure_fonts(&ctx);
+        let mut app = App::default();
+        frame(&ctx, &mut app, vec![]);
+        assert!(!app.converter_font_loaded);
+        let glyph_widths = || {
+            ctx.fonts(|fonts| {
+                let font = FontId::new(32., FontFamily::Name("Light".into()));
+                ['0', 'M', 'W'].map(|ch| fonts.glyph_width(&font, ch))
+            })
+        };
+        let fallback_widths = glyph_widths();
+        let has_font = std::env::var_os("WINDIR")
+            .map(std::path::PathBuf::from)
+            .is_some_and(|root| root.join("Fonts").join("segoeuil.ttf").is_file());
+        app.change_page(Page::Convert(Converter::Length));
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![]);
+        assert!(app.converter_font_loaded);
+        if has_font {
+            assert_ne!(fallback_widths, glyph_widths());
+        }
     }
 
     #[test]

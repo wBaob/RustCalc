@@ -4,7 +4,7 @@
 
 An independent Rust implementation of Windows Calculator, with a desktop GUI and a separate command-line expression evaluator.
 
-**Version:** 2.6.2 · **Desktop:** Windows x64
+**Version:** 2.6.3 · **Desktop:** Windows x64
 
 ## Download
 
@@ -46,6 +46,49 @@ cargo build --locked --release --features gui --bin calculator-gui
 
 Cargo writes the desktop executable to `target/release/calculator-gui.exe`. The separate CLI evaluates expressions with precedence and parentheses. Run `cargo run --quiet -- "(2 + 3) * 4"`. In the CLI, `%` means remainder.
 
+## Version 2.6.3 optimization results
+
+The same Ryzen 5 PRO 5650G Windows 11 Pro PC ran the published 2.6.2 and the 2.6.3 release build. All 34 tests passed (4 CLI and 30 GUI), including currency checks, graph cache and precision checks, and deferred font loading. All 20,007 CLI expressions and errors matched, as did the 15 scientific examples at 32 significant digits.
+
+| Metric | 2.6.2 | 2.6.3 |
+| --- | ---: | ---: |
+| GUI EXE size, MiB | 7.30 | 6.98 |
+| CLI EXE size, KiB | 337.00 | 337.00 |
+| Idle GUI working set, MiB | 82.60 | 82.99 |
+| GUI private committed memory, MiB | 77.19 | 76.27 |
+| Launch until visible window, ms | 252.79 | 247.01 |
+| CLI 200,000 expressions, ms | 179.52 | 166.27 |
+| CLI working set after stress test, MiB | 9.10 | 9.10 |
+| CLI private committed memory after stress test, MiB | 2.91 | 2.91 |
+
+### On-screen response, ms
+
+| Action | 2.6.2 | 2.6.3 |
+| --- | ---: | ---: |
+| Standard — 12345 + 6789 | 19.4 | 24.8 |
+| Standard — 12345 × 6789 | 23.1 | 20.0 |
+| Standard — 123456789 ÷ 9 | 21.8 | 23.5 |
+| Scientific — 12345 × 6789 + 5 | 22.3 | 23.2 |
+| Scientific — 123456789 ÷ 9 + 5 | 22.7 | 21.8 |
+| Scientific — 99999 + 88888 × 7 | 20.9 | 24.8 |
+| Plot x² | 62.2 | 61.0 |
+| Plot 2x + 1 | 58.9 | 59.1 |
+| Plot x² + y² = 4 | 95.6 | 62.9 |
+
+All values are medians. GUI memory was sampled in Standard mode after warm-up over four independent launches per version, with seven readings each. The CLI stress test used an eight-million-digit number followed by short expressions. Response used eight trials per expression with clipboard verification. Graphing used ten repeated displays per function; cached samples apply when the expression and viewport match. Timings include screen capture. Startup used ten alternating fresh-process launches per version and required a visible Calculator window. The Windows file cache was left intact.
+
+Engine speed ratios relative to 2.6.2 ranged from 1.04 to 1.07× for four Standard examples and from 0.96 to 1.02× for the 15 Scientific examples.
+
+### Repeated graph frames without GPU rendering
+
+| Function | 2.6.2, ms | 2.6.3, ms |
+| --- | ---: | ---: |
+| sin(x)+x^2 | 3.134 | 0.026 |
+| x^2+y^2=4 | 7.934 | 0.024 |
+| x^2+y^2<=4 | 7.858 | 0.028 |
+
+Mean time of 30 frames after three warm-up frames in headless egui with a fixed viewport. Timing includes generating draw geometry and excludes GPU rendering and screen capture.
+
 ## Version 2.6.2 optimization results
 
 The same Ryzen 5 PRO 5650G Windows 11 Pro PC ran the published 2.6.1 executables and the 2.6.2 release builds. All 31 tests passed (4 CLI and 27 GUI), including both currency tests. The CLI produced identical results and errors for 20,007 expressions. All 15 scientific examples agreed with the reference at 32 significant digits.
@@ -56,7 +99,7 @@ The same Ryzen 5 PRO 5650G Windows 11 Pro PC ran the published 2.6.1 executables
 | CLI EXE size, MiB | 1.19 | 0.33 |
 | Idle GUI working set, MiB | 83.34 | 82.57 |
 | GUI private committed memory, MiB | 78.01 | 77.65 |
-| Launch until window title, ms | 31.77 | 31.82 |
+| Launch until visible window, ms | 252.79 | 247.01 |
 | CLI 200,000 expressions, ms | 259.46 | 183.58 |
 | CLI working set after stress test, MiB | 15.56 | 9.03 |
 | CLI private committed memory after stress test, MiB | 13.46 | 2.91 |
