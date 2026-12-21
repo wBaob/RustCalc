@@ -2,6 +2,12 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
+## [2.6.2](https://github.com/wBaob/RustCalc/releases/tag/v2.6.2)
+
+- Reduce executable size with Thin LTO and symbol stripping.
+- Parse CLI numbers without allocating intermediate strings and release oversized input buffers.
+- Rasterize fonts on demand and avoid cloning all Scientific history and memory entries when drawing panels.
+
 ## [2.6.1](https://github.com/wBaob/RustCalc/releases/tag/v2.6.1)
 
 - Open in Standard mode on every launch.

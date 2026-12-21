@@ -1,5 +1,4 @@
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::iter::Peekable;
 use std::process::ExitCode;
 use std::str::Chars;
 
@@ -10,15 +9,20 @@ const POWER_PRECEDENCE: u8 = 5;
 const MAX_NESTING: usize = 128;
 
 struct Parser<'a> {
-    input: Peekable<Chars<'a>>,
+    input: Chars<'a>,
 }
 
 impl Parser<'_> {
     fn peek(&mut self) -> Option<char> {
-        while self.input.peek().is_some_and(|ch| ch.is_whitespace()) {
+        while self
+            .input
+            .clone()
+            .next()
+            .is_some_and(|ch| ch.is_whitespace())
+        {
             self.input.next();
         }
-        self.input.peek().copied()
+        self.input.clone().next()
     }
 
     fn expression(&mut self, min_precedence: u8, depth: usize) -> Result<f64, String> {
@@ -79,30 +83,37 @@ impl Parser<'_> {
     }
 
     fn number(&mut self) -> Result<f64, String> {
-        let mut literal = String::new();
-        self.read_digits(&mut literal);
-        if matches!(self.input.peek(), Some('.' | ',')) {
+        let start = self.input.as_str();
+        self.read_digits();
+        let comma = self.input.as_str().starts_with(',');
+        if comma || self.input.as_str().starts_with('.') {
             self.input.next();
-            literal.push('.');
-            self.read_digits(&mut literal);
+            self.read_digits();
         }
-        if let Some(exponent) = self.input.next_if(|ch| matches!(ch, 'e' | 'E')) {
-            literal.push(exponent);
-            if let Some(sign) = self.input.next_if(|ch| matches!(ch, '+' | '-')) {
-                literal.push(sign);
+        if self.input.as_str().starts_with(['e', 'E']) {
+            self.input.next();
+            if self.input.as_str().starts_with(['+', '-']) {
+                self.input.next();
             }
-            self.read_digits(&mut literal);
+            self.read_digits();
         }
-
+        let literal = &start[..start.len() - self.input.as_str().len()];
+        let normalized;
+        let literal = if comma {
+            normalized = literal.replace(',', ".");
+            normalized.as_str()
+        } else {
+            literal
+        };
         let value = literal
             .parse::<f64>()
             .map_err(|_| format!("Неверная запись числа «{literal}»."))?;
         finite(value)
     }
 
-    fn read_digits(&mut self, literal: &mut String) {
-        while let Some(digit) = self.input.next_if(char::is_ascii_digit) {
-            literal.push(digit);
+    fn read_digits(&mut self) {
+        while matches!(self.input.as_str().as_bytes().first(), Some(b'0'..=b'9')) {
+            self.input.next();
         }
     }
 }
@@ -119,7 +130,7 @@ fn finite(value: f64) -> Result<f64, String> {
 
 fn calculate(expression: &str) -> Result<f64, String> {
     let mut parser = Parser {
-        input: expression.chars().peekable(),
+        input: expression.chars(),
     };
     let value = parser.expression(0, 0)?;
     if let Some(ch) = parser.peek() {
@@ -172,6 +183,9 @@ fn run() -> io::Result<bool> {
         if input.read_line(&mut line)? == 0 {
             break;
         }
+        if line.capacity() > 64 * 1024 && line.len() <= 4096 {
+            line.shrink_to(4096);
+        }
         let expression = line.trim();
         match expression {
             "" => continue,
@@ -221,6 +235,8 @@ mod tests {
             ("1,5 + .25", 1.75),
             ("1. + ,5", 1.5),
             ("1e2 + 25E-1", 102.5),
+            ("1,25e+2×.5", 62.5),
+            ("5e-324", f64::from_bits(1)),
             ("−6 ÷ 2 × 3", -9.0),
         ] {
             assert_eq!(calculate(input), Ok(expected), "{input}");

@@ -1372,6 +1372,8 @@ fn icon_font(points: f32) -> FontId {
 }
 
 fn configure_fonts(ctx: &Context) {
+    // Rasterize glyphs as the active view requests them.
+    ctx.options_mut(|options| options.preload_font_glyphs = false);
     let mut fonts = FontDefinitions::default();
     let fallback = fonts.families[&FontFamily::Proportional].clone();
     fonts.font_data.insert(

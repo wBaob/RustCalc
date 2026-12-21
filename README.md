@@ -4,7 +4,7 @@
 
 An independent Rust implementation of Windows Calculator, with a desktop GUI and a separate command-line expression evaluator.
 
-**Version:** 2.6.1 · **Desktop:** Windows x64
+**Version:** 2.6.2 · **Desktop:** Windows x64
 
 ## Download
 
@@ -46,7 +46,40 @@ cargo build --locked --release --features gui --bin calculator-gui
 
 Cargo writes the desktop executable to `target/release/calculator-gui.exe`. The separate CLI evaluates expressions with precedence and parentheses. Run `cargo run --quiet -- "(2 + 3) * 4"`. In the CLI, `%` means remainder.
 
-## Test results and performance
+## Version 2.6.2 optimization results
+
+The same Ryzen 5 PRO 5650G Windows 11 Pro PC ran the published 2.6.1 executables and the 2.6.2 release builds. All 31 tests passed (4 CLI and 27 GUI), including both currency tests. The CLI produced identical results and errors for 20,007 expressions. All 15 scientific examples agreed with the reference at 32 significant digits.
+
+| Metric | 2.6.1 | 2.6.2 |
+| --- | ---: | ---: |
+| GUI EXE size, MiB | 16.87 | 7.30 |
+| CLI EXE size, MiB | 1.19 | 0.33 |
+| Idle GUI working set, MiB | 83.34 | 82.57 |
+| GUI private committed memory, MiB | 78.01 | 77.65 |
+| Launch until window title, ms | 31.77 | 31.82 |
+| CLI 200,000 expressions, ms | 259.46 | 183.58 |
+| CLI working set after stress test, MiB | 15.56 | 9.03 |
+| CLI private committed memory after stress test, MiB | 13.46 | 2.91 |
+| CLI peak working set in stress test, MiB | 23.55 | 21.04 |
+
+### On-screen response, ms
+
+| Action | 2.6.1 | 2.6.2 |
+| --- | ---: | ---: |
+| Standard — 12345 + 6789 | 24.9 | 26.8 |
+| Standard — 12345 × 6789 | 24.3 | 24.6 |
+| Standard — 123456789 ÷ 9 | 27.3 | 25.8 |
+| Scientific — 12345 × 6789 + 5 | 24.5 | 25.3 |
+| Scientific — 123456789 ÷ 9 + 5 | 24.6 | 25.2 |
+| Scientific — 99999 + 88888 × 7 | 31.8 | 24.0 |
+| Plot x² | 57.4 | 57.8 |
+| Plot 2x + 1 | 59.8 | 61.4 |
+
+Values are medians. Idle GUI memory was sampled after warm-up over four independent launches per version, with seven readings per launch. The CLI stress test supplied an eight-million-digit number followed by short expressions. Response used eight trials per expression with clipboard verification, and graph display used ten trials from the plot button to the first colored curve. Screen capture time is included. Startup was measured with the normal Windows file cache.
+
+The four Standard engine cases were 1.11–1.28× faster. Scientific engine speed ratios ranged from 0.98 to 1.09, close to the previous release with small changes in both directions. The Microsoft comparison below was measured on 2.6.1.
+
+## Windows Calculator comparison (2.6.1)
 
 Version 2.6.1 passed **31 tests** (4 CLI and 27 GUI), with zero failures or skips. The suite covers decimal memory and history, graph calculations, and unit and currency conversions.
 

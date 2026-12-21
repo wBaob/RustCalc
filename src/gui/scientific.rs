@@ -283,30 +283,33 @@ impl Scientific {
                 egui::ScrollArea::vertical()
                     .max_height(keypad.height() - 36.0)
                     .show(ui, |ui| {
-                        let values: Vec<_> = if memory {
-                            self.memory
-                                .iter()
-                                .map(|v| (precise::display(v), v.clone()))
-                                .collect()
+                        let mut selected = None;
+                        if memory {
+                            for value in &self.memory {
+                                if ui.button(precise::display(value)).clicked() {
+                                    selected = Some(value.clone());
+                                }
+                            }
                         } else {
-                            self.history
-                                .iter()
-                                .rev()
-                                .map(|(s, v)| (format!("{s} = {}", precise::display(v)), v.clone()))
-                                .collect()
-                        };
-                        if values.is_empty() {
+                            for (expression, value) in self.history.iter().rev() {
+                                let label = format!("{expression} = {}", precise::display(value));
+                                if ui.button(label).clicked() {
+                                    selected = Some(value.clone());
+                                }
+                            }
+                        }
+                        if (memory && self.memory.is_empty())
+                            || (!memory && self.history.is_empty())
+                        {
                             ui.label(tr(if memory {
                                 "There's nothing saved in memory."
                             } else {
                                 "There's no history yet."
                             }));
                         }
-                        for (key, value) in values {
-                            if ui.button(key).clicked() {
-                                self.load(value);
-                                self.panel = None;
-                            }
+                        if let Some(value) = selected {
+                            self.load(value);
+                            self.panel = None;
                         }
                     });
                 ui.horizontal(|ui| {
