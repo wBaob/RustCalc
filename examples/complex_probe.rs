@@ -1,4 +1,4 @@
-use rustcalc::{precise, Angle};
+use rustcalc::{Angle, precise};
 
 fn main() {
     for _ in 0..8 {

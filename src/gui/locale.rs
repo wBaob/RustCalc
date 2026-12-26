@@ -13,7 +13,7 @@ pub enum Language {
 #[cfg(windows)]
 fn windows_russian() -> bool {
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn GetUserDefaultUILanguage() -> u16;
     }
     // The low ten bits of LANGID identify the primary display language.

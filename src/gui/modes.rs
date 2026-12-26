@@ -5,7 +5,7 @@ mod advanced;
 #[path = "units.rs"]
 mod units;
 
-use super::{caption, control, font, label, rect, semibold, Page, Palette, Tone};
+use super::{Page, Palette, Tone, caption, control, font, label, rect, semibold};
 use chrono::{Datelike, Days, Months, NaiveDate};
 use eframe::egui::{self, Align2, Key, Rect, RichText, Ui, Vec2};
 use serde::Deserialize;
@@ -400,12 +400,11 @@ impl Conversion {
                 && ui
                     .interact(r, ui.id().with(("amount", i)), egui::Sense::click())
                     .clicked()
+                && let Some(v) = &result
             {
-                if let Some(v) = &result {
-                    self.input = v.normalized().to_plain_string();
-                    self.reverse = !self.reverse;
-                    self.replace = true;
-                }
+                self.input = v.normalized().to_plain_string();
+                self.reverse = !self.reverse;
+                self.replace = true;
             }
         }
         let signed = matches!(
@@ -1272,9 +1271,10 @@ mod tests {
             Err(error) => panic!("Currency request failed: {error}"),
         };
         assert_eq!(rows[0].quote, "USD");
-        assert!(rows
-            .iter()
-            .any(|row| row.quote == "EUR" && !row.date.is_empty()));
+        assert!(
+            rows.iter()
+                .any(|row| row.quote == "EUR" && !row.date.is_empty())
+        );
     }
 
     #[test]

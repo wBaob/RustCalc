@@ -1,7 +1,7 @@
-use super::{normalize, precise, Angle};
+use super::{Angle, normalize, precise};
 use crate::locale::tr;
 use crate::modes::format_value;
-use crate::{font, rect, Palette};
+use crate::{Palette, font, rect};
 use bigdecimal::{BigDecimal as D, ToPrimitive};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use rustcalc::expr::Expr;
@@ -597,31 +597,31 @@ impl Graph {
                 let x = sample_x(count);
                 if y.is_finite() && (y - self.center[1]).abs() < half_height * 5.0 {
                     let p = point(x, y);
-                    if let Some(before) = previous {
-                        if (before.y - p.y).abs() < bounds.height() * 0.7 {
-                            painter.line_segment([before, p], stroke);
-                        }
+                    if let Some(before) = previous
+                        && (before.y - p.y).abs() < bounds.height() * 0.7
+                    {
+                        painter.line_segment([before, p], stroke);
                     }
                     previous = Some(p);
                 } else {
                     previous = None;
                 }
             }
-            if self.trace {
-                if let Some(pointer) = pointer.filter(|p| bounds.contains(*p)) {
-                    let x = self.center[0] + f64::from(pointer.x - bounds.center().x) / scale;
-                    let y = eval(x);
-                    let trace = point(x, y);
-                    if y.is_finite() && bounds.contains(trace) {
-                        painter.circle_filled(trace, 3.5, color(i));
-                        painter.text(
-                            trace + Vec2::new(6.0, -6.0),
-                            Align2::LEFT_BOTTOM,
-                            format!("({x:.3}, {y:.3})"),
-                            font(11.0),
-                            palette.ink,
-                        );
-                    }
+            if self.trace
+                && let Some(pointer) = pointer.filter(|p| bounds.contains(*p))
+            {
+                let x = self.center[0] + f64::from(pointer.x - bounds.center().x) / scale;
+                let y = eval(x);
+                let trace = point(x, y);
+                if y.is_finite() && bounds.contains(trace) {
+                    painter.circle_filled(trace, 3.5, color(i));
+                    painter.text(
+                        trace + Vec2::new(6.0, -6.0),
+                        Align2::LEFT_BOTTOM,
+                        format!("({x:.3}, {y:.3})"),
+                        font(11.0),
+                        palette.ink,
+                    );
                 }
             }
         }
@@ -721,7 +721,10 @@ fn normalize_graph(input: &str) -> String {
     result
 }
 
-fn graph_relation(input: &str, angle: Angle) -> Option<(impl Fn(f64, f64) -> f64, Relation)> {
+fn graph_relation(
+    input: &str,
+    angle: Angle,
+) -> Option<(impl Fn(f64, f64) -> f64 + use<>, Relation)> {
     let text = normalize_graph(input);
     for (operator, relation) in [
         ("<=", Relation::Less),

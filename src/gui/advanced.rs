@@ -9,7 +9,7 @@ pub(super) use graph::Graph;
 pub(super) use programmer::Programmer;
 pub(super) use scientific::Scientific;
 
-use rustcalc::{precise, Angle};
+use rustcalc::{Angle, precise};
 
 fn normalize(expression: &str) -> String {
     expression

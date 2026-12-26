@@ -30,7 +30,7 @@ impl Operator {
                     "Result is undefined"
                 } else {
                     "Cannot divide by zero"
-                })
+                });
             }
             Self::Divide => left / right,
         };
@@ -131,11 +131,12 @@ impl Calculator {
 
     pub fn paste_number(&mut self, text: &str) {
         let normalized = text.trim().replace(',', ".").replace('−', "-");
-        if let Ok(value) = normalized.parse::<D>() {
-            if value.fractional_digit_count().unsigned_abs() < 10000 && value.digits() < 10000 {
-                self.begin_entry();
-                self.entry = Entry::Result(value);
-            }
+        if let Ok(value) = normalized.parse::<D>()
+            && value.fractional_digit_count().unsigned_abs() < 10000
+            && value.digits() < 10000
+        {
+            self.begin_entry();
+            self.entry = Entry::Result(value);
         }
     }
 
@@ -413,7 +414,7 @@ pub fn format_number(value: &D) -> String {
 }
 #[cfg(test)]
 mod tests {
-    use super::{Action::*, Calculator, Operator::*, Zero, D};
+    use super::{Action::*, Calculator, D, Operator::*, Zero};
 
     #[test]
     fn exact_history_and_memory() {

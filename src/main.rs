@@ -1,6 +1,6 @@
+use rustcalc::Angle;
 use rustcalc::expr::{Expr, ParseError, Syntax};
 use rustcalc::precise::{self, EvalError};
-use rustcalc::Angle;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 
@@ -169,9 +169,11 @@ mod tests {
             ("ln(e)", "1"),
             ("abs(-2,5)", "2.5"),
         ]);
-        assert!(calculate("pi")
-            .unwrap()
-            .starts_with("3.14159265358979323846"));
+        assert!(
+            calculate("pi")
+                .unwrap()
+                .starts_with("3.14159265358979323846")
+        );
     }
 
     #[test]

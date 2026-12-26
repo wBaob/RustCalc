@@ -311,9 +311,5 @@ pub(super) fn abbreviation(name: &str) -> &str {
         "Gradians" => ("grad", "град"),
         _ => return name,
     };
-    if crate::russian() {
-        ru
-    } else {
-        en
-    }
+    if crate::russian() { ru } else { en }
 }

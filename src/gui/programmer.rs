@@ -1,6 +1,6 @@
 use crate::locale::tr;
 use crate::modes::grid_cell;
-use crate::{caption, control, font, glyph, label, rect, semibold, Palette, Tone};
+use crate::{Palette, Tone, caption, control, font, glyph, label, rect, semibold};
 use eframe::egui::{self, Align2, Key, Pos2, Rect, Ui, Vec2};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,7 +54,7 @@ impl Op {
             Self::Div | Self::Mod if right == 0 => return Err("Cannot divide by zero"),
             // Windows Calculator rejects shifts by the word size or more.
             Self::Lsh | Self::Rsh | Self::LogicalRsh if right >= u64::from(width) => {
-                return Err("Result is undefined")
+                return Err("Result is undefined");
             }
             Self::Div => a.wrapping_div(b) as u64,
             Self::Mod => a.wrapping_rem(b) as u64,

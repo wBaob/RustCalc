@@ -1,9 +1,9 @@
 //! Decimal evaluation for Scientific and Graphing, rounded for display to
 //! 32 significant digits.
 
-use crate::expr::{Expr, Op, Syntax, Token};
 use crate::Angle;
-use bigdecimal::{num_bigint::BigInt, BigDecimal as D, ToPrimitive, Zero};
+use crate::expr::{Expr, Op, Syntax, Token};
+use bigdecimal::{BigDecimal as D, ToPrimitive, Zero, num_bigint::BigInt};
 use std::fmt;
 use std::sync::LazyLock;
 
@@ -55,11 +55,7 @@ fn trig(name: &str, x: D, angle: Angle) -> Option<D> {
     let component = |offset: i32| {
         let quadrant = (q + offset) % 4;
         let value = series(quadrant % 2 == 0);
-        if quadrant >= 2 {
-            -value
-        } else {
-            value
-        }
+        if quadrant >= 2 { -value } else { value }
     };
     let value = match name {
         "sin" => component(0),
@@ -140,10 +136,11 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
             });
         }
     }
-    if name == "ln" && a > &D::zero() {
-        if let Some(n) = a.to_u64().filter(|n| n.is_power_of_two() && *a == *n) {
-            return Some(&*LN2 * n.trailing_zeros());
-        }
+    if name == "ln"
+        && a > &D::zero()
+        && let Some(n) = a.to_u64().filter(|n| n.is_power_of_two() && *a == *n)
+    {
+        return Some(&*LN2 * n.trailing_zeros());
     }
     // Evaluate the arcsine series where its terms decay geometrically.
     if name == "asin" && a.abs() <= D::new(5.into(), 1) && a.abs() >= D::new(1.into(), 2) {
@@ -359,16 +356,17 @@ pub fn compute(text: &str, angle: Angle) -> Option<D> {
     // Avoid allocating a token stack for a single integer product or quotient.
     if let Some(i) = text.bytes().position(|b| !b.is_ascii_digit()) {
         let op = text.as_bytes()[i];
-        if matches!(op, b'*' | b'/') && i > 0 {
-            if let (Ok(a), Ok(b)) = (text[..i].parse::<u64>(), text[i + 1..].parse::<u64>()) {
-                if op == b'*' {
-                    return Some(D::from(u128::from(a) * u128::from(b)));
-                }
-                // Reserve at least three guard digits even for 1/99.
-                if a <= 340 && (1..=99).contains(&b) {
-                    let scaled = u128::from(a) * 10u128.pow(36);
-                    return Some(D::new((scaled / u128::from(b)).into(), 36));
-                }
+        if matches!(op, b'*' | b'/')
+            && i > 0
+            && let (Ok(a), Ok(b)) = (text[..i].parse::<u64>(), text[i + 1..].parse::<u64>())
+        {
+            if op == b'*' {
+                return Some(D::from(u128::from(a) * u128::from(b)));
+            }
+            // Reserve at least three guard digits even for 1/99.
+            if a <= 340 && (1..=99).contains(&b) {
+                let scaled = u128::from(a) * 10u128.pow(36);
+                return Some(D::new((scaled / u128::from(b)).into(), 36));
             }
         }
     }
@@ -459,11 +457,7 @@ fn unary(f: &str, a: D, angle: Angle) -> Option<D> {
             let m = (x - &h) * base;
             let whole = m.with_scale(0);
             let v = h + (&whole + (m - &whole) * base / other) / other;
-            if a < D::zero() {
-                -v
-            } else {
-                v
-            }
+            if a < D::zero() { -v } else { v }
         }
         "sec" | "csc" | "cot" => {
             let denominator = trig(if f == "sec" { "cos" } else { "sin" }, a.clone(), angle)?;
