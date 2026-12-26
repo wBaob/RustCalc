@@ -1,0 +1,421 @@
+//! Parses calculator expressions into reverse Polish notation.
+//!
+//! Number literals keep their exact decimal digits, so evaluation never
+//! passes through binary floating point.
+//!
+//! Precedence, from lowest to highest: `+ -`, `* / %`, unary `+ -`, `^`.
+//! `^` is right-associative, so `2^3^2` is `2^9` and `-2^2` is `-4`.
+
+use bigdecimal::BigDecimal as D;
+use std::fmt;
+use std::str::FromStr;
+
+/// Deepest nesting of parentheses, signs and powers that [`Expr`] accepts.
+pub const MAX_NESTING: usize = 128;
+/// Most significant digits accepted in one number literal.
+pub const MAX_LITERAL_DIGITS: usize = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Pow,
+}
+
+impl Op {
+    /// Binding power and whether the operator groups to the right.
+    fn precedence(self) -> (u8, bool) {
+        match self {
+            Self::Add | Self::Sub => (1, false),
+            Self::Mul | Self::Div | Self::Rem => (2, false),
+            Self::Pow => (4, true),
+        }
+    }
+}
+
+/// Unary signs bind tighter than `*` and looser than `^`.
+const SIGN_PRECEDENCE: u8 = 3;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Token {
+    Number(D),
+    Var(String),
+    Negate,
+    Binary(Op),
+    /// A function name and its number of arguments.
+    Func(String, usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParseError {
+    /// The expression ended where an operand was expected.
+    UnexpectedEnd,
+    /// A character that does not fit at this position.
+    Unexpected(char),
+    /// A `(` without its `)`.
+    MissingCloseParen,
+    /// A number literal that cannot be read, such as `1e+`.
+    InvalidNumber(String),
+    /// A number literal with more than [`MAX_LITERAL_DIGITS`] digits.
+    NumberTooLong,
+    /// Nesting deeper than [`MAX_NESTING`].
+    TooDeep,
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnexpectedEnd => f.write_str("expected a number or ( but the expression ended"),
+            Self::Unexpected(ch) => write!(f, "unexpected character '{ch}'"),
+            Self::MissingCloseParen => f.write_str("expected a closing parenthesis"),
+            Self::InvalidNumber(text) => write!(f, "invalid number '{text}'"),
+            Self::NumberTooLong => f.write_str("number has too many digits"),
+            Self::TooDeep => f.write_str("too many nested operations"),
+        }
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+/// Choices that differ between the desktop app and the command line.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Syntax {
+    /// Read `,` as a decimal separator. Functions then take one argument.
+    pub decimal_comma: bool,
+}
+
+/// A parsed expression in reverse Polish notation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Expr {
+    tokens: Vec<Token>,
+}
+
+impl Expr {
+    pub fn parse(text: &str, syntax: Syntax) -> Result<Self, ParseError> {
+        let mut parser = Parser {
+            text,
+            pos: 0,
+            syntax,
+            output: Vec::new(),
+        };
+        parser.expression(0, 0)?;
+        parser.skip_whitespace();
+        if let Some(ch) = parser.peek() {
+            return Err(ParseError::Unexpected(ch));
+        }
+        Ok(Self {
+            tokens: parser.output,
+        })
+    }
+
+    pub fn tokens(&self) -> &[Token] {
+        &self.tokens
+    }
+
+    /// Names of the variables the expression reads.
+    pub fn variables(&self) -> impl Iterator<Item = &str> {
+        self.tokens.iter().filter_map(|token| match token {
+            Token::Var(name) => Some(name.as_str()),
+            _ => None,
+        })
+    }
+}
+
+impl FromStr for Expr {
+    type Err = ParseError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::parse(text, Syntax::default())
+    }
+}
+
+struct Parser<'a> {
+    text: &'a str,
+    pos: usize,
+    syntax: Syntax,
+    output: Vec<Token>,
+}
+
+impl Parser<'_> {
+    fn rest(&self) -> &str {
+        &self.text[self.pos..]
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+
+    fn bump(&mut self) {
+        if let Some(ch) = self.peek() {
+            self.pos += ch.len_utf8();
+        }
+    }
+
+    fn skip_whitespace(&mut self) {
+        while self.peek().is_some_and(char::is_whitespace) {
+            self.bump();
+        }
+    }
+
+    fn binary_operator(&mut self) -> Option<Op> {
+        self.skip_whitespace();
+        match self.peek()? {
+            '+' => Some(Op::Add),
+            '-' | '−' => Some(Op::Sub),
+            '*' | '×' | '·' => Some(Op::Mul),
+            '/' | '÷' => Some(Op::Div),
+            '%' => Some(Op::Rem),
+            '^' => Some(Op::Pow),
+            _ => None,
+        }
+    }
+
+    /// Emits tokens for operators that bind at least as tightly as `min`.
+    fn expression(&mut self, min: u8, depth: usize) -> Result<(), ParseError> {
+        if depth >= MAX_NESTING {
+            return Err(ParseError::TooDeep);
+        }
+        self.operand(depth)?;
+        while let Some(op) = self.binary_operator() {
+            let (precedence, right) = op.precedence();
+            if precedence < min {
+                break;
+            }
+            self.bump();
+            let next = if right { precedence } else { precedence + 1 };
+            self.expression(next, depth + 1)?;
+            self.output.push(Token::Binary(op));
+        }
+        Ok(())
+    }
+
+    fn operand(&mut self, depth: usize) -> Result<(), ParseError> {
+        self.skip_whitespace();
+        let Some(ch) = self.peek() else {
+            return Err(ParseError::UnexpectedEnd);
+        };
+        match ch {
+            '+' | '-' | '−' => {
+                self.bump();
+                // The operand of a sign takes only powers: -2^2 is -(2^2).
+                self.expression(SIGN_PRECEDENCE + 1, depth + 1)?;
+                if ch != '+' {
+                    self.output.push(Token::Negate);
+                }
+            }
+            '(' => {
+                self.bump();
+                self.expression(0, depth + 1)?;
+                self.close_paren()?;
+            }
+            '0'..='9' | '.' => self.number()?,
+            ',' if self.syntax.decimal_comma => self.number()?,
+            ch if ch.is_ascii_alphabetic() || ch == '_' => self.name(depth)?,
+            ch => return Err(ParseError::Unexpected(ch)),
+        }
+        Ok(())
+    }
+
+    fn close_paren(&mut self) -> Result<(), ParseError> {
+        self.skip_whitespace();
+        if self.peek() == Some(')') {
+            self.bump();
+            Ok(())
+        } else {
+            Err(ParseError::MissingCloseParen)
+        }
+    }
+
+    fn name(&mut self, depth: usize) -> Result<(), ParseError> {
+        let start = self.pos;
+        while self
+            .peek()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        {
+            self.bump();
+        }
+        let name = self.text[start..self.pos].to_owned();
+        self.skip_whitespace();
+        if self.peek() != Some('(') {
+            self.output.push(Token::Var(name));
+            return Ok(());
+        }
+        self.bump();
+        let mut arguments = 1;
+        self.expression(0, depth + 1)?;
+        loop {
+            self.skip_whitespace();
+            if self.peek() == Some(',') && !self.syntax.decimal_comma {
+                self.bump();
+                self.expression(0, depth + 1)?;
+                arguments += 1;
+            } else {
+                break;
+            }
+        }
+        self.close_paren()?;
+        self.output.push(Token::Func(name, arguments));
+        Ok(())
+    }
+
+    /// Skips ASCII digits and returns how many there were.
+    fn digits(&mut self) -> usize {
+        let count = self.rest().bytes().take_while(u8::is_ascii_digit).count();
+        self.pos += count;
+        count
+    }
+
+    fn number(&mut self) -> Result<(), ParseError> {
+        let comma = self.syntax.decimal_comma;
+        let start = self.pos;
+        let mut digits = self.digits();
+        if self
+            .peek()
+            .is_some_and(|ch| ch == '.' || (ch == ',' && comma))
+        {
+            self.bump();
+            digits += self.digits();
+        }
+        // Read an exponent only when digits follow, so 2e stays an error.
+        let rest = self.rest().as_bytes();
+        if matches!(rest.first(), Some(b'e' | b'E')) {
+            let sign = usize::from(matches!(rest.get(1), Some(b'+' | b'-')));
+            if rest.get(1 + sign).is_some_and(u8::is_ascii_digit) {
+                self.pos += 1 + sign;
+                self.digits();
+            }
+        }
+        let literal = &self.text[start..self.pos];
+        if digits == 0 {
+            return Err(ParseError::InvalidNumber(literal.to_owned()));
+        }
+        if digits > MAX_LITERAL_DIGITS {
+            return Err(ParseError::NumberTooLong);
+        }
+        let value = literal
+            .replace(',', ".")
+            .parse::<D>()
+            .map_err(|_| ParseError::InvalidNumber(literal.to_owned()))?;
+        self.output.push(Token::Number(value));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rpn(text: &str) -> String {
+        let expr: Expr = text.parse().unwrap();
+        expr.tokens()
+            .iter()
+            .map(|token| match token {
+                Token::Number(n) => n.to_string(),
+                Token::Var(name) => name.clone(),
+                Token::Negate => "neg".into(),
+                Token::Binary(op) => match op {
+                    Op::Add => "+",
+                    Op::Sub => "-",
+                    Op::Mul => "*",
+                    Op::Div => "/",
+                    Op::Rem => "%",
+                    Op::Pow => "^",
+                }
+                .into(),
+                Token::Func(name, n) => format!("{name}/{n}"),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn orders_operators_like_the_previous_parser() {
+        for (text, expected) in [
+            ("1 + 2 * 3", "1 2 3 * +"),
+            ("10 - 3 - 2", "10 3 - 2 -"),
+            ("2 ^ 3 ^ 2", "2 3 2 ^ ^"),
+            ("-2^2", "2 2 ^ neg"),
+            ("-2*3", "2 neg 3 *"),
+            ("2^-3^2", "2 3 2 ^ neg ^"),
+            ("2--3", "2 3 neg -"),
+            ("+4", "4"),
+            ("(1 + 2) % 4", "1 2 + 4 %"),
+            ("sin(x) + pi", "x sin/1 pi +"),
+            ("logbase(8, 2)", "8 2 logbase/2"),
+            ("sqrt (2)", "2 sqrt/1"),
+            ("6 ÷ 2 × 3 − 1", "6 2 / 3 * 1 -"),
+        ] {
+            assert_eq!(rpn(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn keeps_literal_digits_exactly() {
+        for (text, expected) in [
+            ("9007199254740993", "9007199254740993"),
+            ("0.1", "0.1"),
+            (".5", "0.5"),
+            ("1.", "1"),
+            ("1e2", "1E+2"),
+            ("25E-1", "2.5"),
+        ] {
+            let expr: Expr = text.parse().unwrap();
+            let Token::Number(n) = &expr.tokens()[0] else {
+                panic!("{text}");
+            };
+            assert_eq!(n, &expected.parse::<D>().unwrap(), "{text}");
+        }
+    }
+
+    #[test]
+    fn reads_decimal_commas_only_when_asked() {
+        let comma = Syntax {
+            decimal_comma: true,
+        };
+        let expr = Expr::parse("1,5 + ,5", comma).unwrap();
+        assert_eq!(
+            expr.tokens()[..2],
+            [
+                Token::Number("1.5".parse().unwrap()),
+                Token::Number("0.5".parse().unwrap())
+            ]
+        );
+        assert!("1,5".parse::<Expr>().is_err());
+        assert!(Expr::parse("logbase(8, 2)", comma).is_err());
+    }
+
+    #[test]
+    fn rejects_malformed_expressions() {
+        for (text, error) in [
+            ("", ParseError::UnexpectedEnd),
+            ("2+", ParseError::UnexpectedEnd),
+            ("2 3", ParseError::Unexpected('3')),
+            ("()", ParseError::Unexpected(')')),
+            ("(2+3", ParseError::MissingCloseParen),
+            ("2+3)", ParseError::Unexpected(')')),
+            ("2**3", ParseError::Unexpected('*')),
+            (".", ParseError::InvalidNumber(".".into())),
+            ("1e+", ParseError::Unexpected('e')),
+            ("2e", ParseError::Unexpected('e')),
+            ("1..2", ParseError::Unexpected('.')),
+            ("2x", ParseError::Unexpected('x')),
+            ("f()", ParseError::Unexpected(')')),
+            ("f(1,)", ParseError::Unexpected(')')),
+        ] {
+            assert_eq!(text.parse::<Expr>(), Err(error), "{text}");
+        }
+    }
+
+    #[test]
+    fn limits_nesting_and_literal_size() {
+        let nested = format!("{}1{}", "(".repeat(MAX_NESTING), ")".repeat(MAX_NESTING));
+        assert_eq!(nested.parse::<Expr>(), Err(ParseError::TooDeep));
+        let flat = format!("{}1", "1+".repeat(1000));
+        assert!(flat.parse::<Expr>().is_ok());
+        let long = "1".repeat(MAX_LITERAL_DIGITS + 1);
+        assert_eq!(long.parse::<Expr>(), Err(ParseError::NumberTooLong));
+    }
+}

@@ -1,3 +1,5 @@
+//! The Standard keypad: immediate left-to-right evaluation with exact decimals.
+
 use bigdecimal::{BigDecimal as D, Zero};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operator {
@@ -17,7 +19,8 @@ impl Operator {
         }
     }
 
-    fn apply(self, left: D, right: D) -> Result<D, &'static str> {
+    /// Applies the operator, or returns the message that Standard shows.
+    pub fn apply(self, left: D, right: D) -> Result<D, &'static str> {
         let value = match self {
             Self::Add => left + right,
             Self::Subtract => left - right,

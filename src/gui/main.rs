@@ -1,16 +1,15 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
-mod calculator;
 mod locale;
 use locale::{decimal, russian, tr, Language};
 mod modes;
 
-use calculator::{Action, Calculator, Operator};
 use eframe::egui::{
     self, Align2, Color32, Context, Event, FontData, FontDefinitions, FontFamily, FontId, Id, Key,
     Modifiers, Pos2, Rect, RichText, Sense, Ui, Vec2, ViewportCommand, WidgetInfo, WidgetType,
 };
 use modes::{Converter, Modes};
+use rustcalc::standard::{self as calculator, Action, Calculator, Operator};
 use std::sync::Arc;
 
 const ICON_MENU: &str = "\u{e700}";

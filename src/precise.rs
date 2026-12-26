@@ -1,6 +1,10 @@
-use super::Angle;
+//! Decimal evaluation for Scientific and Graphing, rounded for display to
+//! 32 significant digits.
+
+use crate::expr::{Expr, Op, Syntax, Token};
+use crate::Angle;
 use bigdecimal::{num_bigint::BigInt, BigDecimal as D, ToPrimitive, Zero};
-use meval::tokenizer::{Operation::*, Token::*};
+use std::fmt;
 use std::sync::LazyLock;
 
 // Keep guard digits during argument reduction and the Taylor recurrence.
@@ -70,44 +74,6 @@ fn trig(name: &str, x: D, angle: Angle) -> Option<D> {
         _ => return None,
     };
     Some(D::new(value, 64))
-}
-
-struct Literals<'a>(&'a [u8]);
-impl Literals<'_> {
-    fn read(&mut self) -> Option<D> {
-        while let Some(&ch) = self.0.first() {
-            if ch.is_ascii_digit() || ch == b'.' {
-                break;
-            }
-            self.0 = &self.0[1..];
-            if ch.is_ascii_alphabetic() {
-                while self.0.first().is_some_and(u8::is_ascii_alphanumeric) {
-                    self.0 = &self.0[1..];
-                }
-            }
-        }
-        let input = self.0;
-        while self
-            .0
-            .first()
-            .is_some_and(|b| b.is_ascii_digit() || *b == b'.')
-        {
-            self.0 = &self.0[1..];
-        }
-        if matches!(self.0.first(), Some(b'e' | b'E')) {
-            self.0 = &self.0[1..];
-            if matches!(self.0.first(), Some(b'+' | b'-')) {
-                self.0 = &self.0[1..];
-            }
-            while self.0.first().is_some_and(u8::is_ascii_digit) {
-                self.0 = &self.0[1..];
-            }
-        }
-        std::str::from_utf8(&input[..input.len() - self.0.len()])
-            .ok()?
-            .parse()
-            .ok()
-    }
 }
 
 use astro_float_num::{BigFloat as F, Consts, Radix, RoundingMode};
@@ -310,7 +276,83 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
     })
 }
 
-pub(super) fn compute(text: &str, angle: Angle) -> Option<D> {
+/// Why an expression has no value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EvalError {
+    DivisionByZero,
+    /// A name that is not a known constant or bound variable.
+    UnknownVariable(String),
+    /// A function name or argument count that is not supported.
+    UnknownFunction(String, usize),
+    /// A result with more digits than the evaluator keeps.
+    OutOfRange,
+    /// A result outside the function's domain, such as `sqrt(-1)`.
+    Undefined,
+}
+
+impl fmt::Display for EvalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DivisionByZero => f.write_str("division by zero"),
+            Self::UnknownVariable(name) => write!(f, "unknown name '{name}'"),
+            Self::UnknownFunction(name, n) => {
+                write!(f, "unknown function '{name}' with {n} argument(s)")
+            }
+            Self::OutOfRange => f.write_str("result out of range"),
+            Self::Undefined => f.write_str("result is undefined"),
+        }
+    }
+}
+
+impl std::error::Error for EvalError {}
+
+/// Functions the evaluator knows, with their argument counts.
+const FUNCTIONS: &[(&str, usize)] = &[
+    ("abs", 1),
+    ("acos", 1),
+    ("acosh", 1),
+    ("acot", 1),
+    ("acoth", 1),
+    ("acsc", 1),
+    ("acsch", 1),
+    ("asec", 1),
+    ("asech", 1),
+    ("asin", 1),
+    ("asinh", 1),
+    ("atan", 1),
+    ("atanh", 1),
+    ("cbrt", 1),
+    ("ceil", 1),
+    ("cos", 1),
+    ("cosh", 1),
+    ("cot", 1),
+    ("coth", 1),
+    ("csc", 1),
+    ("csch", 1),
+    ("degrees", 1),
+    ("dms", 1),
+    ("exp", 1),
+    ("fact", 1),
+    ("floor", 1),
+    ("frac", 1),
+    ("ln", 1),
+    ("log", 1),
+    ("log2", 1),
+    ("logbase", 2),
+    ("pow", 2),
+    ("root", 2),
+    ("sec", 1),
+    ("sech", 1),
+    ("sin", 1),
+    ("sinh", 1),
+    ("sqrt", 1),
+    ("tan", 1),
+    ("tanh", 1),
+    ("trunc", 1),
+];
+
+/// Evaluates the text that Scientific shows, or `None` if it has no value.
+pub fn compute(text: &str, angle: Angle) -> Option<D> {
     if text.len() > 1024 {
         return None;
     }
@@ -330,130 +372,116 @@ pub(super) fn compute(text: &str, angle: Angle) -> Option<D> {
             }
         }
     }
-    let expr = text.parse::<meval::Expr>().ok()?;
-    evaluate(&expr, text, angle, None, None)
+    let expr = Expr::parse(text, Syntax::default()).ok()?;
+    evaluate(&expr, angle, None, None, &mut Vec::new()).ok()
 }
 
-pub(super) fn evaluate(
-    expr: &meval::Expr,
-    text: &str,
+/// Evaluates a parsed expression. Graphs pass `x` and `y` and reuse `stack`
+/// across samples to avoid allocating for every point.
+pub fn evaluate(
+    expr: &Expr,
     angle: Angle,
     x: Option<&D>,
     y: Option<&D>,
-) -> Option<D> {
-    // RPN preserves operand order. Read the original digits before f64 rounding.
-    let mut literals = Literals(text.as_bytes());
-    evaluate_tokens(expr, angle, x, y, || literals.read(), &mut Vec::new())
-}
-
-// Graphs evaluate the same expression many times. Parse each literal once,
-// retaining the same exact decimal representation as the calculator.
-pub(super) fn graph_literals(expr: &meval::Expr, text: &str) -> Option<Vec<D>> {
-    let mut literals = Literals(text.as_bytes());
-    expr.iter()
-        .filter(|token| matches!(token, Number(_)))
-        .map(|_| literals.read())
-        .collect()
-}
-
-#[inline]
-pub(super) fn evaluate_tokens(
-    expr: &meval::Expr,
-    angle: Angle,
-    x: Option<&D>,
-    y: Option<&D>,
-    mut literal: impl FnMut() -> Option<D>,
     stack: &mut Vec<D>,
-) -> Option<D> {
+) -> Result<D, EvalError> {
+    use EvalError::{DivisionByZero, Undefined};
     stack.clear();
-    for token in expr.iter() {
+    for token in expr.tokens() {
         let value = match token {
-            Number(_) => literal()?,
-            Var(name) if name == "x" => x?.clone(),
-            Var(name) if name == "y" => y?.clone(),
-            Var(name) if name == "pi" => D::new(PI.clone(), 64),
-            Var(name) if name == "e" => extended("exp", &D::from(1), None, angle)?,
-            Func(f, Some(2)) => {
-                let b = stack.pop()?;
-                let a = stack.pop()?;
-                extended(f, &a, Some(&b), angle)?
-            }
-            Unary(Minus) => -stack.pop()?,
-            Unary(Plus) => continue,
-            Binary(op) => {
-                let b = stack.pop()?;
-                let a = stack.pop()?;
+            Token::Number(n) => n.clone(),
+            Token::Var(name) => match (name.as_str(), x, y) {
+                ("x", Some(x), _) | ("y", _, Some(x)) => x.clone(),
+                ("pi", ..) => D::new(PI.clone(), 64),
+                ("e", ..) => extended("exp", &D::from(1), None, angle).ok_or(Undefined)?,
+                _ => return Err(EvalError::UnknownVariable(name.clone())),
+            },
+            Token::Negate => -stack.pop().ok_or(Undefined)?,
+            Token::Binary(op) => {
+                let b = stack.pop().ok_or(Undefined)?;
+                let a = stack.pop().ok_or(Undefined)?;
                 match op {
-                    Plus => a + b,
-                    Minus => a - b,
-                    Times => a * b,
-                    Div if !b.is_zero() => a / b,
-                    Rem if !b.is_zero() => a % b,
-                    Pow => match b.to_i32().filter(|n| b == *n && (-1024..=1024).contains(n)) {
+                    Op::Add => a + b,
+                    Op::Sub => a - b,
+                    Op::Mul => a * b,
+                    Op::Div | Op::Rem if b.is_zero() => return Err(DivisionByZero),
+                    Op::Div => a / b,
+                    Op::Rem => a % b,
+                    Op::Pow => match b.to_i32().filter(|n| b == *n && (-1024..=1024).contains(n)) {
                         Some(n) if !(a.is_zero() && n <= 0) => a.powi(i64::from(n)),
-                        _ => extended("pow", &a, Some(&b), angle)?,
+                        _ => extended("pow", &a, Some(&b), angle).ok_or(Undefined)?,
                     },
-                    _ => return None,
                 }
             }
-            Func(f, Some(1)) => {
-                let a = stack.pop()?;
-                match f.as_str() {
-                    "sqrt" => a.sqrt()?,
-                    "abs" => a.abs(),
-                    "sin" | "cos" | "tan" => trig(f, a, angle)?,
-                    "cbrt" => a.cbrt(),
-                    "floor" => a.with_scale_round(0, bigdecimal::RoundingMode::Floor),
-                    "ceil" => a.with_scale_round(0, bigdecimal::RoundingMode::Ceiling),
-                    "frac" => &a - a.with_scale(0),
-                    "trunc" => a.with_scale(0),
-                    "fact" => {
-                        let n = a.to_u32()?;
-                        if n > 1000 || a != n {
-                            return None;
-                        }
-                        (1..=n).fold(D::from(1), |v, k| v * k)
-                    }
-                    "dms" | "degrees" => {
-                        let x = a.abs();
-                        let h = x.with_scale(0);
-                        let (base, other): (i32, i32) =
-                            if f == "dms" { (60, 100) } else { (100, 60) };
-                        let m = (x - &h) * base;
-                        let whole = m.with_scale(0);
-                        let v = h + (&whole + (m - &whole) * base / other) / other;
-                        if a < D::zero() {
-                            -v
-                        } else {
-                            v
-                        }
-                    }
-                    "sec" | "csc" | "cot" => {
-                        let denominator =
-                            trig(if f == "sec" { "cos" } else { "sin" }, a.clone(), angle)?;
-                        if denominator.is_zero() {
-                            return None;
-                        }
-                        (if f == "cot" {
-                            trig("cos", a, angle)?
-                        } else {
-                            D::from(1)
-                        }) / denominator
-                    }
-                    _ => extended(f, &a, None, angle)?,
+            Token::Func(f, arguments) => {
+                if !FUNCTIONS.contains(&(f.as_str(), *arguments)) {
+                    return Err(EvalError::UnknownFunction(f.clone(), *arguments));
+                }
+                if *arguments == 2 {
+                    let b = stack.pop().ok_or(Undefined)?;
+                    let a = stack.pop().ok_or(Undefined)?;
+                    extended(f, &a, Some(&b), angle).ok_or(Undefined)?
+                } else {
+                    let a = stack.pop().ok_or(Undefined)?;
+                    unary(f, a, angle).ok_or(Undefined)?
                 }
             }
-            _ => return None,
         };
         if value.fractional_digit_count().unsigned_abs() > 2048 || value.digits() > 4096 {
-            return None;
+            return Err(EvalError::OutOfRange);
         }
         stack.push(value);
     }
-    stack.pop()
+    stack.pop().ok_or(Undefined)
 }
 
-pub(super) fn display(value: &D) -> String {
+fn unary(f: &str, a: D, angle: Angle) -> Option<D> {
+    Some(match f {
+        "sqrt" => a.sqrt()?,
+        "abs" => a.abs(),
+        "sin" | "cos" | "tan" => trig(f, a, angle)?,
+        "cbrt" => a.cbrt(),
+        "floor" => a.with_scale_round(0, bigdecimal::RoundingMode::Floor),
+        "ceil" => a.with_scale_round(0, bigdecimal::RoundingMode::Ceiling),
+        "frac" => &a - a.with_scale(0),
+        "trunc" => a.with_scale(0),
+        "fact" => {
+            let n = a.to_u32()?;
+            if n > 1000 || a != n {
+                return None;
+            }
+            (1..=n).fold(D::from(1), |v, k| v * k)
+        }
+        "dms" | "degrees" => {
+            let x = a.abs();
+            let h = x.with_scale(0);
+            let (base, other): (i32, i32) = if f == "dms" { (60, 100) } else { (100, 60) };
+            let m = (x - &h) * base;
+            let whole = m.with_scale(0);
+            let v = h + (&whole + (m - &whole) * base / other) / other;
+            if a < D::zero() {
+                -v
+            } else {
+                v
+            }
+        }
+        "sec" | "csc" | "cot" => {
+            let denominator = trig(if f == "sec" { "cos" } else { "sin" }, a.clone(), angle)?;
+            if denominator.is_zero() {
+                return None;
+            }
+            (if f == "cot" {
+                trig("cos", a, angle)?
+            } else {
+                D::from(1)
+            }) / denominator
+        }
+        _ => extended(f, &a, None, angle)?,
+    })
+}
+
+/// Rounds to 32 significant digits, the precision Scientific shows.
+pub fn display(value: &D) -> String {
     value
         .with_precision_round(
             std::num::NonZeroU64::new(32).unwrap(),

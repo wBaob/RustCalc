@@ -1,12 +1,5 @@
-#![allow(dead_code)]
-#[derive(Clone, Copy, PartialEq)]
-enum Angle {
-    Degrees,
-    Radians,
-    Gradians,
-}
-#[path = "../src/gui/precise.rs"]
-mod precise;
+use rustcalc::{precise, Angle};
+
 fn main() {
     for _ in 0..8 {
         for (k, e) in [

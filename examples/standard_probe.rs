@@ -1,5 +1,6 @@
-#![allow(dead_code)]
-include!("../src/gui/calculator.rs");
+use bigdecimal::{BigDecimal as D, Zero};
+use rustcalc::standard::Operator;
+
 fn main() {
     for _ in 0..9 {
         for n in [12, 101, 1234567, 42] {

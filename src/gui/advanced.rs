@@ -1,7 +1,5 @@
 #[path = "graph.rs"]
 mod graph;
-#[path = "precise.rs"]
-mod precise;
 #[path = "programmer.rs"]
 mod programmer;
 #[path = "scientific.rs"]
@@ -11,31 +9,7 @@ pub(super) use graph::Graph;
 pub(super) use programmer::Programmer;
 pub(super) use scientific::Scientific;
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-enum Angle {
-    #[default]
-    Degrees,
-    Radians,
-    Gradians,
-}
-
-impl Angle {
-    fn next(self) -> Self {
-        match self {
-            Self::Degrees => Self::Radians,
-            Self::Radians => Self::Gradians,
-            Self::Gradians => Self::Degrees,
-        }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            Self::Degrees => "DEG",
-            Self::Radians => "RAD",
-            Self::Gradians => "GRAD",
-        }
-    }
-}
+use rustcalc::{precise, Angle};
 
 fn normalize(expression: &str) -> String {
     expression
