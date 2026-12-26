@@ -16,7 +16,7 @@ The app follows the Windows display language automatically. Russian selects Russ
 
 ## Precision
 
-Standard shows up to 16 significant digits and Scientific shows up to 32. Both store decimal values in memory and history. Graphing evaluates expressions with the scientific engine and uses floating-point coordinates for drawing. Converters use decimal coefficients and exchange rates. The source data limits their accuracy. The separate command-line evaluator still uses binary floating point.
+Standard shows up to 16 significant digits and Scientific shows up to 32. Both store decimal values in memory and history. Graphing evaluates expressions with the scientific engine and uses floating-point coordinates for drawing. Converters use decimal coefficients and exchange rates. The source data limits their accuracy. The separate command-line evaluator uses the same decimal engine as Scientific.
 
 Run `cargo run --release --features gui --example standard_probe` or replace `standard_probe` with `complex_probe` for local timings in nanoseconds. These measure calculation time and exclude drawing and history updates.
 
@@ -36,7 +36,7 @@ In Standard, Enter evaluates, Esc resets, Delete clears the current entry, Backs
 
 ## Build and test
 
-Use current stable Rust and Cargo. On Windows GNU, include MinGW-w64 `as.exe` and `dlltool.exe` in PATH.
+Use Rust 1.88 or newer. On Windows GNU, include MinGW-w64 `as.exe` and `dlltool.exe` in PATH. The desktop app targets Windows, but it also builds on Linux so that its headless tests can run there. GitHub Actions runs formatting, Clippy and the tests on Linux and Windows for every push and pull request.
 
 ```sh
 cargo run --locked --features gui --bin calculator-gui
@@ -44,7 +44,7 @@ cargo test --locked --features gui
 cargo build --locked --release --features gui --bin calculator-gui
 ```
 
-Cargo writes the desktop executable to `target/release/calculator-gui.exe`. The separate CLI evaluates expressions with precedence and parentheses. Run `cargo run --quiet -- "(2 + 3) * 4"`. In the CLI, `%` means remainder.
+Cargo writes the desktop executable to `target/release/calculator-gui.exe`. The separate CLI evaluates expressions with precedence and parentheses, keeps decimal digits exact and accepts Scientific functions such as `sqrt`, `sin` and `ln`. Angles are in degrees. Run `cargo run --quiet -- "(2 + 3) * 4"`. In the CLI, `%` means remainder and a comma is a decimal separator.
 
 ## Version 2.6.3 optimization results
 
@@ -181,11 +181,18 @@ This independent Rust implementation uses Windows Calculator 11.2607.0.0 as its 
 
 Icons, unit labels, conversion factors and navigation glyphs are adapted from [Microsoft Calculator](https://github.com/microsoft/calculator/tree/e6b8a4e). See the [MIT license](licenses/LICENSE-MICROSOFT-CALCULATOR) and [notices](licenses/NOTICE-MICROSOFT-CALCULATOR.txt).
 
+RustCalc itself is released under the [MIT license](LICENSE).
+
 ## Project structure
 
 ```text
+src/lib.rs      Calculation library shared by the app and the CLI
+src/expr.rs     Expression parser with exact decimal literals
+src/precise.rs  Scientific engine with 32 significant digits
+src/standard.rs Standard keypad engine
 src/main.rs     CLI expression evaluator
 src/gui/        Desktop application and embedded assets
+.github/        Continuous integration
 examples/       Calculation benchmarks
 docs/           Russian documentation
 licenses/       Third-party license and notices

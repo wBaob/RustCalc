@@ -4,6 +4,9 @@ version = "2.6.3"
 edition = "2024"
 rust-version = "1.88"
 description = "A graphical calculator for Windows and a command-line expression calculator"
+license = "MIT"
+repository = "https://github.com/wBaob/RustCalc"
+readme = "README.md"
 default-run = "calculator"
 
 [lib]
