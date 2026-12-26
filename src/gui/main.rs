@@ -886,20 +886,20 @@ impl App {
             })
             .font(font(14.))
             .color(link),
-            "https://github.com/wBaob/rust-expression-calculator/issues/new",
+            "https://github.com/wBaob/RustCalc/issues/new",
         );
         ui.add_space(20.);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let contribution = if russian() {
-                "Узнайте, как принять участие в разработке калькулятора на Rust, на "
+                "Узнайте, как принять участие в разработке RustCalc, на "
             } else {
-                "To learn how you can contribute to Windows Calculator, check out the project on "
+                "To learn how you can contribute to RustCalc, check out the project on "
             };
             ui.label(RichText::new(contribution).font(font(14.)));
             ui.hyperlink_to(
                 RichText::new("GitHub").font(font(14.)).color(link),
-                "https://github.com/wBaob/rust-expression-calculator",
+                "https://github.com/wBaob/RustCalc",
             );
             ui.label(".");
         });
