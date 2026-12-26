@@ -194,8 +194,13 @@ impl Unit {
     }
 }
 
+/// Reads a unit ratio, written as a decimal or as a quotient a/b.
 fn dec(n: &str) -> D {
-    n.parse().expect("decimal constant")
+    let parse = |text: &str| text.parse::<D>().expect("decimal constant");
+    match n.split_once('/') {
+        Some((numerator, denominator)) => parse(numerator) / parse(denominator),
+        None => parse(n),
+    }
 }
 fn magnitude(n: &D) -> i64 {
     n.digits() as i64 - n.fractional_digit_count() - 1
@@ -1359,9 +1364,102 @@ mod tests {
                 "373.15",
             ),
             (Converter::Temperature, "Fahrenheit", "32", "Celsius", "0"),
+            (
+                Converter::Speed,
+                "Miles per hour",
+                "1",
+                "Centimeters per second",
+                "44.704",
+            ),
+            (
+                Converter::Energy,
+                "Electron volts",
+                "1",
+                "Joules",
+                "1.602176634e-19",
+            ),
+            (
+                Converter::Data,
+                "Yobibytes",
+                "1",
+                "Bytes",
+                "1208925819614629174706176",
+            ),
+            (Converter::Data, "Exbibits", "8", "Exbibytes", "1"),
         ] {
             let value = unit(kind, from).convert(&dec(amount), unit(kind, to));
             assert_eq!(value, dec(expected), "{amount} {from} in {to}");
+        }
+    }
+
+    #[test]
+    fn follows_unit_definitions_that_are_not_finite_decimals() {
+        let unit = |kind: Converter, name: &str| {
+            *kind
+                .units()
+                .iter()
+                .find(|u| u.name == name)
+                .unwrap_or_else(|| panic!("{name}"))
+        };
+        for (kind, from, amount, to, expected) in [
+            (
+                Converter::Speed,
+                "Kilometers per hour",
+                "3.6",
+                "Meters per second",
+                "1",
+            ),
+            (
+                Converter::Speed,
+                "Knots",
+                "1",
+                "Kilometers per hour",
+                "1.852",
+            ),
+            (
+                Converter::Speed,
+                "Miles per hour",
+                "100",
+                "Kilometers per hour",
+                "160.9344",
+            ),
+            (Converter::Pressure, "Atmospheres", "1", "Pascals", "101325"),
+            (Converter::Pressure, "Bars", "1", "Kilopascals", "100"),
+            (
+                Converter::Pressure,
+                "Millimeters of mercury ",
+                "1",
+                "Pascals",
+                "133.322387415",
+            ),
+            (
+                Converter::Pressure,
+                "Pounds per square inch",
+                "1",
+                "Pascals",
+                "6894.757293168361336722673445346890693781",
+            ),
+            (Converter::Area, "Pyeong", "121", "Square meters", "400"),
+            (
+                Converter::Volume,
+                "Teaspoons (UK)",
+                "48",
+                "Fluid ounces (UK)",
+                "10",
+            ),
+            (
+                Converter::Power,
+                "Horsepower (US)",
+                "1",
+                "Foot-pounds/minute",
+                "33000",
+            ),
+        ] {
+            let value = unit(kind, from).convert(&dec(amount), unit(kind, to));
+            assert!(
+                (&value - dec(expected)).abs() < dec("1e-30"),
+                "{amount} {from} in {to}: {value}"
+            );
         }
     }
 
