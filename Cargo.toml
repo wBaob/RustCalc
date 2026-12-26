@@ -104,3 +104,11 @@ opt-level = "s"
 
 [profile.release.package.accesskit_windows]
 opt-level = "s"
+
+# Windows is the supported desktop target. These backends let the GUI build and
+# its headless tests run on Linux, for example in CI.
+[target.'cfg(not(windows))'.dependencies.eframe]
+version = "0.31.1"
+optional = true
+default-features = false
+features = ["x11", "wayland"]
