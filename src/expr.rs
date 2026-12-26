@@ -83,7 +83,8 @@ impl std::error::Error for ParseError {}
 /// Choices that differ between the desktop app and the command line.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Syntax {
-    /// Read `,` as a decimal separator. Functions then take one argument.
+    /// Read `,` as a decimal separator. Function arguments are then separated
+    /// only by `;`, which every syntax accepts.
     pub decimal_comma: bool,
 }
 
@@ -248,7 +249,12 @@ impl Parser<'_> {
         self.expression(0, depth + 1)?;
         loop {
             self.skip_whitespace();
-            if self.peek() == Some(',') && !self.syntax.decimal_comma {
+            let separator = match self.peek() {
+                Some(';') => true,
+                Some(',') => !self.syntax.decimal_comma,
+                _ => false,
+            };
+            if separator {
                 self.bump();
                 self.expression(0, depth + 1)?;
                 arguments += 1;
@@ -385,6 +391,14 @@ mod tests {
         );
         assert!("1,5".parse::<Expr>().is_err());
         assert!(Expr::parse("logbase(8, 2)", comma).is_err());
+        assert_eq!(
+            Expr::parse("logbase(8; 2,5)", comma).unwrap().tokens()[2],
+            Token::Func("logbase".into(), 2)
+        );
+        assert_eq!(
+            Expr::parse("root(8; 3)", Syntax::default()),
+            Expr::parse("root(8, 3)", Syntax::default())
+        );
     }
 
     #[test]

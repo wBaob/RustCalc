@@ -26,7 +26,7 @@ fn trig(name: &str, x: D, angle: Angle) -> Option<D> {
     if (!x.is_zero() && x.abs() < D::new(1.into(), 24))
         || (angle == Angle::Radians && x.abs() > D::new(1.into(), -24))
     {
-        return extended(name, &x, None, angle);
+        return extended(name, &x, None, angle).ok();
     }
     let v = x.with_scale(64).into_bigint_and_exponent().0;
     let period: BigInt = &quarter * 4;
@@ -87,7 +87,11 @@ fn product<const B: u128>(x: u128, y: u128) -> u128 {
     let (w, t) = (y / B, y % B);
     u * w + (u * t + v * w + v * t / B) / B
 }
-fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
+/// Evaluates the functions that need more than the exact decimal arithmetic.
+/// Results too large or too small to keep are out of range; values outside a
+/// function's domain are undefined.
+fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalError> {
+    use EvalError::{OutOfRange, Undefined};
     // In the central interval each Taylor term stays below 4. Split
     // the product into base-10^18 limbs to avoid overflowing u128.
     if matches!(name, "sinh" | "cosh")
@@ -100,7 +104,8 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
             .with_scale(36)
             .into_bigint_and_exponent()
             .0
-            .to_u128()?;
+            .to_u128()
+            .ok_or(Undefined)?;
         let square = product::<B>(n, n);
         let odd = name == "sinh";
         let mut term = if odd { n } else { B * B };
@@ -114,7 +119,7 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
             sum += term;
         }
         let value = D::new(sum.into(), 36);
-        return Some(if odd && a < &D::zero() { -value } else { value });
+        return Ok(if odd && a < &D::zero() { -value } else { value });
     }
     // Rational sine values at exact multiples of 30 degrees.
     if matches!(name, "asin" | "acos") {
@@ -129,7 +134,7 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
                 _ => n,
             };
             let k = if name == "acos" { 3 - sixths } else { sixths };
-            return Some(match angle {
+            return Ok(match angle {
                 Angle::Degrees => D::from(k * 30),
                 Angle::Gradians => D::from(k * 100) / 3,
                 Angle::Radians => D::new(PI.clone(), 64) * k / 6,
@@ -140,7 +145,7 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
         && a > &D::zero()
         && let Some(n) = a.to_u64().filter(|n| n.is_power_of_two() && *a == *n)
     {
-        return Some(&*LN2 * n.trailing_zeros());
+        return Ok(&*LN2 * n.trailing_zeros());
     }
     // Evaluate the arcsine series where its terms decay geometrically.
     if name == "asin" && a.abs() <= D::new(5.into(), 1) && a.abs() >= D::new(1.into(), 2) {
@@ -150,7 +155,8 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
             .with_scale(38)
             .into_bigint_and_exponent()
             .0
-            .to_u128()?;
+            .to_u128()
+            .ok_or(Undefined)?;
         let square = product::<B>(term, term);
         let mut sum = term;
         for n in 1..=80u128 {
@@ -165,7 +171,7 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
         }
         let v = D::new(sum.into(), 38);
         let v = if a < &D::zero() { -v } else { v };
-        return Some(match angle {
+        return Ok(match angle {
             Angle::Radians => v,
             Angle::Degrees => v * 180 * &*INV_PI,
             Angle::Gradians => v * 200 * &*INV_PI,
@@ -191,11 +197,11 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
             }
             sum += &power / (2 * n + 1);
         }
-        return Some(D::new(sum * 2, 48) + &*LN2 * shift);
+        return Ok(D::new(sum * 2, 48) + &*LN2 * shift);
     }
     CACHE.with(|cache| {
         let mut borrow = cache.borrow_mut();
-        let c = borrow.as_mut()?;
+        let c = borrow.as_mut().ok_or(Undefined)?;
         let p = 256;
         let r = RoundingMode::ToEven;
         let parse = |v: &D, c: &mut Consts| F::parse(&v.to_string(), Radix::Dec, p, r, c);
@@ -223,12 +229,12 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
             "log" => x.log10(p, r, c),
             "log2" => x.log2(p, r, c),
             "exp" => x.exp(p, r, c),
-            "logbase" => x.log(&parse(b?, c), p, r, c),
-            "pow" => x.pow(&parse(b?, c), p, r, c),
+            "logbase" => x.log(&parse(b.ok_or(Undefined)?, c), p, r, c),
+            "pow" => x.pow(&parse(b.ok_or(Undefined)?, c), p, r, c),
             "root" => {
-                let n = b?;
+                let n = b.ok_or(Undefined)?;
                 if n.is_zero() {
-                    return None;
+                    return Err(Undefined);
                 }
                 let e = inv(&parse(n, c));
                 if a < &D::zero() && n % D::from(2) == 1 {
@@ -258,18 +264,34 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Option<D> {
             "acsch" => inv(&x).asinh(p, r, c),
             "asech" => inv(&x).acosh(p, r, c),
             "acoth" => inv(&x).atanh(p, r, c),
-            _ => return None,
+            _ => return Err(Undefined),
         };
-        if y.exponent().is_some_and(|e| e.unsigned_abs() > 33000) {
-            return None;
+        if y.is_nan() {
+            return Err(Undefined);
         }
-        let mut v = y.format(Radix::Dec, r, c).ok()?.parse::<D>().ok()?;
+        // Only growth functions reach infinity by overflowing. Elsewhere an
+        // infinite result is a pole, such as ln(0) or atanh(1).
+        if y.is_inf() {
+            return Err(if matches!(name, "exp" | "pow" | "sinh" | "cosh") {
+                OutOfRange
+            } else {
+                Undefined
+            });
+        }
+        if y.exponent().is_some_and(|e| e.unsigned_abs() > 33000) {
+            return Err(OutOfRange);
+        }
+        let mut v = y
+            .format(Radix::Dec, r, c)
+            .ok()
+            .and_then(|text| text.parse::<D>().ok())
+            .ok_or(Undefined)?;
         if matches!(name, "asin" | "acos" | "atan" | "asec" | "acsc" | "acot")
             && angle != Angle::Radians
         {
             v = v * (if angle == Angle::Degrees { 180 } else { 200 }) / D::new(PI.clone(), 64);
         }
-        Some(v)
+        Ok(v)
     })
 }
 
@@ -279,8 +301,16 @@ pub enum EvalError {
     DivisionByZero,
     /// A name that is not a known constant or bound variable.
     UnknownVariable(String),
-    /// A function name or argument count that is not supported.
+    /// A function name that is not supported, with its number of arguments.
     UnknownFunction(String, usize),
+    /// A known function called with the wrong number of arguments.
+    WrongArgumentCount {
+        name: String,
+        expected: usize,
+        found: usize,
+    },
+    /// Text that is not a valid expression.
+    InvalidExpression,
     /// A result with more digits than the evaluator keeps.
     OutOfRange,
     /// A result outside the function's domain, such as `sqrt(-1)`.
@@ -295,6 +325,12 @@ impl fmt::Display for EvalError {
             Self::UnknownFunction(name, n) => {
                 write!(f, "unknown function '{name}' with {n} argument(s)")
             }
+            Self::WrongArgumentCount {
+                name,
+                expected,
+                found,
+            } => write!(f, "'{name}' takes {expected} argument(s), not {found}"),
+            Self::InvalidExpression => f.write_str("invalid expression"),
             Self::OutOfRange => f.write_str("result out of range"),
             Self::Undefined => f.write_str("result is undefined"),
         }
@@ -348,10 +384,15 @@ const FUNCTIONS: &[(&str, usize)] = &[
     ("trunc", 1),
 ];
 
-/// Evaluates the text that Scientific shows, or `None` if it has no value.
-pub fn compute(text: &str, angle: Angle) -> Option<D> {
+/// Whether expressions can call a function with this name.
+pub fn is_function(name: &str) -> bool {
+    FUNCTIONS.iter().any(|&(function, _)| function == name)
+}
+
+/// Evaluates the text that Scientific shows, or says why it has no value.
+pub fn compute(text: &str, angle: Angle) -> Result<D, EvalError> {
     if text.len() > 1024 {
-        return None;
+        return Err(EvalError::InvalidExpression);
     }
     // Avoid allocating a token stack for a single integer product or quotient.
     if let Some(i) = text.bytes().position(|b| !b.is_ascii_digit()) {
@@ -361,17 +402,17 @@ pub fn compute(text: &str, angle: Angle) -> Option<D> {
             && let (Ok(a), Ok(b)) = (text[..i].parse::<u64>(), text[i + 1..].parse::<u64>())
         {
             if op == b'*' {
-                return Some(D::from(u128::from(a) * u128::from(b)));
+                return Ok(D::from(u128::from(a) * u128::from(b)));
             }
             // Reserve at least three guard digits even for 1/99.
             if a <= 340 && (1..=99).contains(&b) {
                 let scaled = u128::from(a) * 10u128.pow(36);
-                return Some(D::new((scaled / u128::from(b)).into(), 36));
+                return Ok(D::new((scaled / u128::from(b)).into(), 36));
             }
         }
     }
-    let expr = Expr::parse(text, Syntax::default()).ok()?;
-    evaluate(&expr, angle, None, None, &mut Vec::new()).ok()
+    let expr = Expr::parse(text, Syntax::default()).map_err(|_| EvalError::InvalidExpression)?;
+    evaluate(&expr, angle, None, None, &mut Vec::new())
 }
 
 /// Evaluates a parsed expression. Graphs pass `x` and `y` and reuse `stack`
@@ -391,7 +432,7 @@ pub fn evaluate(
             Token::Var(name) => match (name.as_str(), x, y) {
                 ("x", Some(x), _) | ("y", _, Some(x)) => x.clone(),
                 ("pi", ..) => D::new(PI.clone(), 64),
-                ("e", ..) => extended("exp", &D::from(1), None, angle).ok_or(Undefined)?,
+                ("e", ..) => extended("exp", &D::from(1), None, angle)?,
                 _ => return Err(EvalError::UnknownVariable(name.clone())),
             },
             Token::Negate => -stack.pop().ok_or(Undefined)?,
@@ -405,23 +446,32 @@ pub fn evaluate(
                     Op::Div | Op::Rem if b.is_zero() => return Err(DivisionByZero),
                     Op::Div => a / b,
                     Op::Rem => a % b,
+                    // 0^-n divides by zero, as Windows Calculator reports.
+                    Op::Pow if a.is_zero() && b < D::zero() => return Err(DivisionByZero),
                     Op::Pow => match b.to_i32().filter(|n| b == *n && (-1024..=1024).contains(n)) {
                         Some(n) if !(a.is_zero() && n <= 0) => a.powi(i64::from(n)),
-                        _ => extended("pow", &a, Some(&b), angle).ok_or(Undefined)?,
+                        _ => extended("pow", &a, Some(&b), angle)?,
                     },
                 }
             }
             Token::Func(f, arguments) => {
                 if !FUNCTIONS.contains(&(f.as_str(), *arguments)) {
-                    return Err(EvalError::UnknownFunction(f.clone(), *arguments));
+                    return Err(match FUNCTIONS.iter().find(|(name, _)| name == f) {
+                        Some(&(_, expected)) => EvalError::WrongArgumentCount {
+                            name: f.clone(),
+                            expected,
+                            found: *arguments,
+                        },
+                        None => EvalError::UnknownFunction(f.clone(), *arguments),
+                    });
                 }
                 if *arguments == 2 {
                     let b = stack.pop().ok_or(Undefined)?;
                     let a = stack.pop().ok_or(Undefined)?;
-                    extended(f, &a, Some(&b), angle).ok_or(Undefined)?
+                    extended(f, &a, Some(&b), angle)?
                 } else {
                     let a = stack.pop().ok_or(Undefined)?;
-                    unary(f, a, angle).ok_or(Undefined)?
+                    unary(f, a, angle)?
                 }
             }
         };
@@ -433,21 +483,25 @@ pub fn evaluate(
     stack.pop().ok_or(Undefined)
 }
 
-fn unary(f: &str, a: D, angle: Angle) -> Option<D> {
-    Some(match f {
-        "sqrt" => a.sqrt()?,
+fn unary(f: &str, a: D, angle: Angle) -> Result<D, EvalError> {
+    use EvalError::{OutOfRange, Undefined};
+    Ok(match f {
+        "sqrt" => a.sqrt().ok_or(Undefined)?,
         "abs" => a.abs(),
-        "sin" | "cos" | "tan" => trig(f, a, angle)?,
+        "sin" | "cos" | "tan" => trig(f, a, angle).ok_or(Undefined)?,
         "cbrt" => a.cbrt(),
         "floor" => a.with_scale_round(0, bigdecimal::RoundingMode::Floor),
         "ceil" => a.with_scale_round(0, bigdecimal::RoundingMode::Ceiling),
         "frac" => &a - a.with_scale(0),
         "trunc" => a.with_scale(0),
         "fact" => {
-            let n = a.to_u32()?;
-            if n > 1000 || a != n {
-                return None;
+            if a < D::zero() || !a.is_integer() {
+                return Err(Undefined);
             }
+            if a > MAX_FACTORIAL {
+                return Err(OutOfRange);
+            }
+            let n = a.to_u32().ok_or(Undefined)?;
             (1..=n).fold(D::from(1), |v, k| v * k)
         }
         "dms" | "degrees" => {
@@ -460,12 +514,13 @@ fn unary(f: &str, a: D, angle: Angle) -> Option<D> {
             if a < D::zero() { -v } else { v }
         }
         "sec" | "csc" | "cot" => {
-            let denominator = trig(if f == "sec" { "cos" } else { "sin" }, a.clone(), angle)?;
+            let denominator =
+                trig(if f == "sec" { "cos" } else { "sin" }, a.clone(), angle).ok_or(Undefined)?;
             if denominator.is_zero() {
-                return None;
+                return Err(Undefined);
             }
             (if f == "cot" {
-                trig("cos", a, angle)?
+                trig("cos", a, angle).ok_or(Undefined)?
             } else {
                 D::from(1)
             }) / denominator
@@ -474,15 +529,35 @@ fn unary(f: &str, a: D, angle: Angle) -> Option<D> {
     })
 }
 
+/// Significant digits that Scientific and the command line show.
+pub const DISPLAY_DIGITS: u64 = 32;
+/// Largest `n` for which `fact(n)` is evaluated.
+pub const MAX_FACTORIAL: u32 = 1000;
+
 /// Rounds to 32 significant digits, the precision Scientific shows.
+///
+/// Numbers from 1e-8 up to 32 integer digits are written in full. Others use
+/// one digit before the point and a signed exponent, such as `1.5e+40`.
 pub fn display(value: &D) -> String {
-    value
+    let rounded = value
         .with_precision_round(
-            std::num::NonZeroU64::new(32).unwrap(),
+            std::num::NonZeroU64::new(DISPLAY_DIGITS).unwrap(),
             bigdecimal::RoundingMode::HalfEven,
         )
-        .normalized()
-        .to_string()
+        .normalized();
+    if rounded.is_zero() {
+        return "0".into();
+    }
+    let (digits, scale) = rounded.as_bigint_and_exponent();
+    let exponent = rounded.digits() as i64 - scale - 1;
+    if (-8..DISPLAY_DIGITS as i64).contains(&exponent) {
+        return rounded.to_plain_string();
+    }
+    let sign = if digits < BigInt::zero() { "-" } else { "" };
+    let text = digits.magnitude().to_string();
+    let (first, rest) = text.split_at(1);
+    let point = if rest.is_empty() { "" } else { "." };
+    format!("{sign}{first}{point}{rest}e{exponent:+}")
 }
 
 #[cfg(test)]
@@ -530,7 +605,8 @@ mod tests {
             ("csc(0.75)", "76.396554389288087216265884067823"),
             ("cot(0.75)", "76.390009311136053197008419193784"),
         ] {
-            let value = compute(input, Angle::Degrees).unwrap_or_else(|| panic!("{input}"));
+            let value =
+                compute(input, Angle::Degrees).unwrap_or_else(|error| panic!("{input}: {error}"));
             assert_eq!(
                 display(&value).parse::<D>().unwrap(),
                 expected.parse::<D>().unwrap(),
@@ -557,7 +633,66 @@ mod tests {
                 "{input}"
             );
         }
-        assert!(compute("1/0", Angle::Degrees).is_none());
-        assert!(compute("tan(90)", Angle::Degrees).is_none());
+        assert_eq!(
+            compute("1/0", Angle::Degrees),
+            Err(EvalError::DivisionByZero)
+        );
+        assert_eq!(
+            compute("tan(90)", Angle::Degrees),
+            Err(EvalError::Undefined)
+        );
+    }
+
+    #[test]
+    fn writes_large_and_small_results_with_one_exponent_style() {
+        for (input, expected) in [
+            ("2^100", "1267650600228229401496703205376"),
+            ("10^31", "10000000000000000000000000000000"),
+            ("10^32", "1e+32"),
+            ("10^40", "1e+40"),
+            ("2^200", "1.6069380442589902755419620923412e+60"),
+            ("-2^200", "-1.6069380442589902755419620923412e+60"),
+            ("1e-8", "0.00000001"),
+            ("1e-50", "1e-50"),
+            ("1/7e30", "1.4285714285714285714285714285714e-31"),
+            ("-1.5e-9", "-1.5e-9"),
+            ("0", "0"),
+        ] {
+            assert_eq!(display(&compute(input, Angle::Degrees).unwrap()), expected);
+        }
+    }
+
+    #[test]
+    fn tells_overflow_from_undefined_results() {
+        use EvalError::{DivisionByZero, OutOfRange, Undefined};
+        for (input, error) in [
+            ("10^1000000", OutOfRange),
+            ("exp(100000)", OutOfRange),
+            ("exp(10000000000)", OutOfRange),
+            ("fact(1001)", OutOfRange),
+            ("fact(1e12)", OutOfRange),
+            ("fact(0.5)", Undefined),
+            ("fact(-1)", Undefined),
+            ("sqrt(-1)", Undefined),
+            ("asin(2)", Undefined),
+            ("ln(0)", Undefined),
+            ("ln(-1)", Undefined),
+            ("0^-1", DivisionByZero),
+            ("1/0", DivisionByZero),
+        ] {
+            assert_eq!(compute(input, Angle::Degrees), Err(error), "{input}");
+        }
+        assert_eq!(
+            compute("root(8)", Angle::Degrees),
+            Err(EvalError::WrongArgumentCount {
+                name: "root".into(),
+                expected: 2,
+                found: 1
+            })
+        );
+        assert_eq!(
+            compute("2+", Angle::Degrees),
+            Err(EvalError::InvalidExpression)
+        );
     }
 }

@@ -9,7 +9,20 @@ pub(super) use graph::Graph;
 pub(super) use programmer::Programmer;
 pub(super) use scientific::Scientific;
 
-use rustcalc::{Angle, precise};
+use rustcalc::{Angle, precise, precise::EvalError};
+
+/// The message that Scientific and Graphing show for an expression without a value.
+fn error_message(error: EvalError) -> &'static str {
+    match error {
+        EvalError::DivisionByZero => "Cannot divide by zero",
+        EvalError::OutOfRange => "Overflow",
+        EvalError::Undefined
+        | EvalError::UnknownVariable(_)
+        | EvalError::UnknownFunction(..)
+        | EvalError::WrongArgumentCount { .. }
+        | EvalError::InvalidExpression => "Invalid input",
+    }
+}
 
 fn normalize(expression: &str) -> String {
     expression
@@ -26,8 +39,8 @@ fn normalize(expression: &str) -> String {
 fn evaluate(expression: &str, angle: Angle) -> Result<f64, &'static str> {
     use bigdecimal::ToPrimitive;
     precise::compute(&normalize(expression), angle)
-        .and_then(|v| v.to_f64())
-        .ok_or("Invalid input")
+        .map_err(error_message)
+        .and_then(|v| v.to_f64().ok_or("Overflow"))
 }
 
 #[cfg(test)]

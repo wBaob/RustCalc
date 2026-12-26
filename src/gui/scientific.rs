@@ -478,7 +478,7 @@ impl Scientific {
 
     fn evaluate_input(&self, expression: &str) -> Result<D, &'static str> {
         let input = crate::locale::math_input(expression);
-        precise::compute(&super::normalize(&input), self.angle).ok_or("Invalid input")
+        precise::compute(&super::normalize(&input), self.angle).map_err(super::error_message)
     }
 
     fn calculate(&mut self) {
@@ -629,6 +629,17 @@ mod tests {
             assert!((evaluate(expression, Angle::Degrees).unwrap() - want).abs() < 1e-10);
         }
         assert!(evaluate("tan(90)", Angle::Degrees).is_err());
+        for (keys, message) in [
+            ("1 ÷ 0 =", "Cannot divide by zero"),
+            ("1 0 xʸ 1 0 0 0 0 0 0 =", "Overflow"),
+            ("2 ± √x", "Invalid input"),
+        ] {
+            let mut c = Scientific::default();
+            for k in keys.split_whitespace() {
+                c.command(k);
+            }
+            assert_eq!(c.result, Some(Err(message)), "{keys}");
+        }
         for (keys, want) in [
             ("5 n!", 120.),
             ("2 + 3 × 4 =", 14.),
