@@ -1,148 +1,54 @@
+use rustcalc::expr::{Expr, ParseError, Syntax};
+use rustcalc::precise::{self, EvalError};
+use rustcalc::Angle;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::ExitCode;
-use std::str::Chars;
 
 const HELP: &str = "Калькулятор поддерживает +, -, *, /, %, ^ и скобки. % — остаток от деления.\n\
+                    Числа считаются в десятичной записи без ошибок округления, до 32 значащих цифр.\n\
+                    Доступны функции вроде sqrt, sin, ln, fact и константы pi и e. Углы в градусах.\n\
                     Введите выражение (например, (2 + 3) * 4) или «выход».\n\
                     Пример запуска с аргументом — calculator \"(2 + 3) * 4\".";
-const POWER_PRECEDENCE: u8 = 5;
-const MAX_NESTING: usize = 128;
 
-struct Parser<'a> {
-    input: Chars<'a>,
-}
+/// Commas are decimal separators here, as in Russian: 1,5 is 1.5.
+const SYNTAX: Syntax = Syntax {
+    decimal_comma: true,
+};
 
-impl Parser<'_> {
-    fn peek(&mut self) -> Option<char> {
-        while self
-            .input
-            .clone()
-            .next()
-            .is_some_and(|ch| ch.is_whitespace())
-        {
-            self.input.next();
-        }
-        self.input.clone().next()
-    }
-
-    fn expression(&mut self, min_precedence: u8, depth: usize) -> Result<f64, String> {
-        if depth >= MAX_NESTING {
-            return Err("Слишком много вложенных операций.".into());
-        }
-
-        let mut left = match self.peek() {
-            Some('+') => {
-                self.input.next();
-                self.expression(POWER_PRECEDENCE, depth + 1)?
-            }
-            Some('-' | '−') => {
-                self.input.next();
-                -self.expression(POWER_PRECEDENCE, depth + 1)?
-            }
-            Some('(') => {
-                self.input.next();
-                let value = self.expression(0, depth + 1)?;
-                if self.peek() != Some(')') {
-                    return Err("Ожидалась закрывающая скобка «)».".into());
-                }
-                self.input.next();
-                value
-            }
-            Some('0'..='9' | '.' | ',') => self.number()?,
-            Some(ch) => return Err(format!("Ожидалось число или «(», получено «{ch}».")),
-            None => return Err("Ожидалось число или «(», но выражение закончилось.".into()),
-        };
-
-        while let Some(operator) = self.peek() {
-            // Equal binding powers make exponentiation right-associative.
-            let (precedence, right_precedence) = match operator {
-                '+' | '-' | '−' => (1, 2),
-                '*' | '×' | '/' | '÷' | '%' => (3, 4),
-                '^' => (POWER_PRECEDENCE, POWER_PRECEDENCE),
-                _ => break,
-            };
-            if precedence < min_precedence {
-                break;
-            }
-            self.input.next();
-            let right = self.expression(right_precedence, depth + 1)?;
-            left = match operator {
-                '+' => left + right,
-                '-' | '−' => left - right,
-                '*' | '×' => left * right,
-                '/' | '÷' | '%' if right == 0.0 => return Err("Деление на ноль.".into()),
-                '/' | '÷' => left / right,
-                '%' => left % right,
-                '^' => left.powf(right),
-                _ => unreachable!(),
-            };
-            finite(left)?;
-        }
-
-        Ok(left)
-    }
-
-    fn number(&mut self) -> Result<f64, String> {
-        let start = self.input.as_str();
-        self.read_digits();
-        let comma = self.input.as_str().starts_with(',');
-        if comma || self.input.as_str().starts_with('.') {
-            self.input.next();
-            self.read_digits();
-        }
-        if self.input.as_str().starts_with(['e', 'E']) {
-            self.input.next();
-            if self.input.as_str().starts_with(['+', '-']) {
-                self.input.next();
-            }
-            self.read_digits();
-        }
-        let literal = &start[..start.len() - self.input.as_str().len()];
-        let normalized;
-        let literal = if comma {
-            normalized = literal.replace(',', ".");
-            normalized.as_str()
-        } else {
-            literal
-        };
-        let value = literal
-            .parse::<f64>()
-            .map_err(|_| format!("Неверная запись числа «{literal}»."))?;
-        finite(value)
-    }
-
-    fn read_digits(&mut self) {
-        while matches!(self.input.as_str().as_bytes().first(), Some(b'0'..=b'9')) {
-            self.input.next();
-        }
+fn parse_message(error: ParseError) -> String {
+    match error {
+        ParseError::UnexpectedEnd => "Ожидалось число или «(», но выражение закончилось.".into(),
+        ParseError::Unexpected(ch) => format!("Неожиданный символ «{ch}»."),
+        ParseError::MissingCloseParen => "Ожидалась закрывающая скобка «)».".into(),
+        ParseError::InvalidNumber(literal) => format!("Неверная запись числа «{literal}»."),
+        ParseError::NumberTooLong => "Слишком длинное число.".into(),
+        ParseError::TooDeep => "Слишком много вложенных операций.".into(),
     }
 }
 
-fn finite(value: f64) -> Result<f64, String> {
-    if value.is_nan() {
-        Err("Результат не определён в действительных числах.".into())
-    } else if value.is_infinite() {
-        Err("Результат вышел за пределы диапазона чисел.".into())
-    } else {
-        Ok(value)
+fn eval_message(error: EvalError) -> String {
+    match error {
+        EvalError::DivisionByZero => "Деление на ноль.".into(),
+        EvalError::UnknownVariable(name) => format!("Неизвестное имя «{name}»."),
+        EvalError::UnknownFunction(name, _) => {
+            format!("Неизвестная функция «{name}» или неверное число аргументов.")
+        }
+        EvalError::OutOfRange => "Результат вышел за пределы диапазона чисел.".into(),
+        EvalError::Undefined => "Результат не определён в действительных числах.".into(),
     }
 }
 
-fn calculate(expression: &str) -> Result<f64, String> {
-    let mut parser = Parser {
-        input: expression.chars(),
-    };
-    let value = parser.expression(0, 0)?;
-    if let Some(ch) = parser.peek() {
-        return Err(format!("Лишний символ «{ch}» после выражения."));
-    }
-    Ok(value)
+fn calculate(expression: &str) -> Result<String, String> {
+    let expr = Expr::parse(expression, SYNTAX).map_err(parse_message)?;
+    let value = precise::evaluate(&expr, Angle::Degrees, None, None, &mut Vec::new())
+        .map_err(eval_message)?;
+    Ok(precise::display(&value))
 }
 
 fn report(expression: &str, stdout: &mut impl Write) -> io::Result<bool> {
     match calculate(expression) {
         Ok(value) => {
-            writeln!(stdout, "{}", if value == 0.0 { 0.0 } else { value })?;
+            writeln!(stdout, "{value}")?;
             Ok(true)
         }
         Err(error) => {
@@ -212,52 +118,81 @@ fn main() -> ExitCode {
 mod tests {
     use super::calculate;
 
+    fn assert_values(cases: &[(&str, &str)]) {
+        for (input, expected) in cases {
+            assert_eq!(calculate(input).as_deref(), Ok(*expected), "{input}");
+        }
+    }
+
     #[test]
     fn applies_operator_precedence_and_associativity() {
-        for (input, expected) in [
-            ("2 + 3 * 4", 14.0),
-            ("(2 + 3) * 4", 20.0),
-            ("10 - 3 - 2", 5.0),
-            ("16 / 4 / 2", 2.0),
-            ("2 ^ 3 ^ 2", 512.0),
-            ("-2^2", -4.0),
-            ("(-2)^2", 4.0),
-            ("2^-2", 0.25),
-            ("20 % 6", 2.0),
-        ] {
-            assert_eq!(calculate(input), Ok(expected), "{input}");
-        }
+        assert_values(&[
+            ("2 + 3 * 4", "14"),
+            ("(2 + 3) * 4", "20"),
+            ("10 - 3 - 2", "5"),
+            ("16 / 4 / 2", "2"),
+            ("2 ^ 3 ^ 2", "512"),
+            ("-2^2", "-4"),
+            ("(-2)^2", "4"),
+            ("2^-2", "0.25"),
+            ("20 % 6", "2"),
+        ]);
     }
 
     #[test]
     fn reads_decimal_and_scientific_notation() {
-        for (input, expected) in [
-            ("1,5 + .25", 1.75),
-            ("1. + ,5", 1.5),
-            ("1e2 + 25E-1", 102.5),
-            ("1,25e+2×.5", 62.5),
-            ("5e-324", f64::from_bits(1)),
-            ("−6 ÷ 2 × 3", -9.0),
-        ] {
-            assert_eq!(calculate(input), Ok(expected), "{input}");
-        }
+        assert_values(&[
+            ("1,5 + .25", "1.75"),
+            ("1. + ,5", "1.5"),
+            ("1e2 + 25E-1", "102.5"),
+            ("1,25e+2×.5", "62.5"),
+            ("−6 ÷ 2 × 3", "-9"),
+        ]);
     }
 
     #[test]
-    fn rejects_invalid_input_and_non_finite_results() {
+    fn keeps_decimal_digits_exact() {
+        assert_values(&[
+            ("0.1 + 0.2", "0.3"),
+            ("9007199254740993 - 9007199254740992", "1"),
+            ("1/3", "0.33333333333333333333333333333333"),
+            ("2^100", "1267650600228229401496703205376"),
+            ("1e308 * 10 / 1e309", "1"),
+        ]);
+    }
+
+    #[test]
+    fn evaluates_functions_and_constants() {
+        assert_values(&[
+            ("sqrt(16) + fact(5)", "124"),
+            ("sin(30)", "0.5"),
+            ("ln(e)", "1"),
+            ("abs(-2,5)", "2.5"),
+        ]);
+        assert!(calculate("pi")
+            .unwrap()
+            .starts_with("3.14159265358979323846"));
+    }
+
+    #[test]
+    fn rejects_invalid_input_and_undefined_results() {
         for input in [
             "", "2+", "2 3", "()", "(2+3", "2+3)", "2**3", ".", "1e+", "1..2", "2x", "1/0", "1%-0",
-            "(-1)^0.5", "1e400", "1e308*10",
+            "(-1)^0.5", "x", "nope(2)", "sqrt(-1)",
         ] {
             assert!(calculate(input).is_err(), "{input}");
         }
+        assert_eq!(calculate("1/0"), Err("Деление на ноль.".into()));
+        assert_eq!(calculate("q"), Err("Неизвестное имя «q».".into()));
     }
 
     #[test]
-    fn limits_nesting_without_limiting_flat_expressions() {
+    fn limits_nesting_and_size_without_limiting_flat_expressions() {
         let nested = format!("{}1{}", "(".repeat(128), ")".repeat(128));
         assert!(calculate(&nested).is_err());
         let flat = format!("{}1", "1+".repeat(1000));
-        assert_eq!(calculate(&flat), Ok(1001.0));
+        assert_eq!(calculate(&flat).as_deref(), Ok("1001"));
+        assert!(calculate(&"9".repeat(10_000)).is_err());
+        assert!(calculate("10^1000000").is_err());
     }
 }
