@@ -5,7 +5,7 @@ mod advanced;
 #[path = "units.rs"]
 mod units;
 
-use super::{caption, control, font, label, rect, semibold, Page, Palette, Tone};
+use super::{Page, Palette, Tone, caption, control, font, label, rect, semibold};
 use chrono::{Datelike, Days, Months, NaiveDate};
 use eframe::egui::{self, Align2, Key, Rect, RichText, Ui, Vec2};
 use serde::Deserialize;
@@ -400,12 +400,11 @@ impl Conversion {
                 && ui
                     .interact(r, ui.id().with(("amount", i)), egui::Sense::click())
                     .clicked()
+                && let Some(v) = &result
             {
-                if let Some(v) = &result {
-                    self.input = v.normalized().to_plain_string();
-                    self.reverse = !self.reverse;
-                    self.replace = true;
-                }
+                self.input = v.normalized().to_plain_string();
+                self.reverse = !self.reverse;
+                self.replace = true;
             }
         }
         let signed = matches!(
@@ -1272,9 +1271,10 @@ mod tests {
             Err(error) => panic!("Currency request failed: {error}"),
         };
         assert_eq!(rows[0].quote, "USD");
-        assert!(rows
-            .iter()
-            .any(|row| row.quote == "EUR" && !row.date.is_empty()));
+        assert!(
+            rows.iter()
+                .any(|row| row.quote == "EUR" && !row.date.is_empty())
+        );
     }
 
     #[test]
@@ -1297,11 +1297,102 @@ mod tests {
     }
 
     #[test]
+    fn converts_reference_values_exactly() {
+        let unit = |kind: Converter, name: &str| {
+            *kind
+                .units()
+                .iter()
+                .find(|u| u.name == name)
+                .unwrap_or_else(|| panic!("{name}"))
+        };
+        for (kind, from, amount, to, expected) in [
+            (Converter::Length, "Miles", "1", "Kilometers", "1.609344"),
+            (Converter::Length, "Nautical miles", "1", "Meters", "1852"),
+            (Converter::Length, "Feet", "3", "Yards", "1"),
+            (Converter::Weight, "Pounds", "1", "Kilograms", "0.45359237"),
+            (Converter::Weight, "Pounds", "16", "Ounces", "256"),
+            (
+                Converter::Volume,
+                "Gallons (US)",
+                "1",
+                "Liters",
+                "3.785411784",
+            ),
+            (Converter::Volume, "Gallons (UK)", "1", "Liters", "4.54609"),
+            (
+                Converter::Area,
+                "Acres",
+                "1",
+                "Square meters",
+                "4046.8564224",
+            ),
+            (Converter::Area, "Hectares", "1", "Square meters", "10000"),
+            (
+                Converter::Energy,
+                "Kilowatt-hours",
+                "1",
+                "Joules",
+                "3600000",
+            ),
+            (
+                Converter::Energy,
+                "Food calories",
+                "1",
+                "Thermal calories",
+                "1000",
+            ),
+            (Converter::Time, "Weeks", "1", "Hours", "168"),
+            (
+                Converter::Data,
+                "Gibibytes",
+                "1",
+                "Megabytes",
+                "1073.741824",
+            ),
+            (Converter::Data, "Bytes", "1", "Bits", "8"),
+            (Converter::Temperature, "Celsius", "0", "Kelvin", "273.15"),
+            (
+                Converter::Temperature,
+                "Fahrenheit",
+                "212",
+                "Kelvin",
+                "373.15",
+            ),
+            (Converter::Temperature, "Fahrenheit", "32", "Celsius", "0"),
+        ] {
+            let value = unit(kind, from).convert(&dec(amount), unit(kind, to));
+            assert_eq!(value, dec(expected), "{amount} {from} in {to}");
+        }
+    }
+
+    #[test]
     fn date_arithmetic_clamps_month_end_and_handles_leap_year() {
         let jan = NaiveDate::from_ymd_opt(2024, 1, 31).unwrap();
         let feb = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
         assert_eq!(shift_date(jan, [0, 1, 0], false), Some(feb));
         assert_eq!(describe_difference(jan, feb), "1 month\n29 days");
+        let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        // Subtraction removes days first, then months, as Windows Calculator does.
+        assert_eq!(
+            shift_date(date(2024, 3, 31), [0, 1, 1], true),
+            Some(date(2024, 2, 29))
+        );
+        assert_eq!(
+            shift_date(date(2023, 2, 28), [1, 0, 0], false),
+            Some(date(2024, 2, 28))
+        );
+        // Results stay within the years the calendar shows.
+        assert_eq!(shift_date(date(9999, 12, 31), [0, 0, 1], false), None);
+        assert_eq!(shift_date(date(1601, 1, 1), [0, 0, 1], true), None);
+        assert_eq!(shift_date(date(2024, 1, 1), [u32::MAX, 0, 0], false), None);
+        assert_eq!(
+            describe_difference(date(2024, 1, 1), date(2025, 1, 1)),
+            "1 year\n366 days"
+        );
+        assert_eq!(
+            describe_difference(date(2024, 1, 1), date(2024, 1, 4)),
+            "3 days"
+        );
     }
 
     #[test]

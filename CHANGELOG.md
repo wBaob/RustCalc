@@ -2,6 +2,14 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
+## Unreleased
+
+- Share the calculation engines through a `rustcalc` library and replace the unmaintained `meval` parser with one that keeps decimal literals exact.
+- Evaluate command-line expressions with the decimal engine, including Scientific functions and the constants `pi` and `e`.
+- Report Programmer shifts by the word size or more as undefined, as Windows Calculator does.
+- Build the desktop app on Linux for headless tests and add GitHub Actions for Linux, Windows and the minimum Rust version.
+- Move to Rust 2024 with Rust 1.88 as the minimum version, and release RustCalc under the MIT license.
+
 ## [2.6.3](https://github.com/wBaob/RustCalc/releases/tag/v2.6.3)
 
 - Cache graph samples for an unchanged viewport and expression, and reuse exact decimal literals and evaluation storage.

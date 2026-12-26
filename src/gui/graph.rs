@@ -1,10 +1,10 @@
-use super::{normalize, precise, Angle};
+use super::{Angle, normalize, precise};
 use crate::locale::tr;
 use crate::modes::format_value;
-use crate::{font, rect, Palette};
+use crate::{Palette, font, rect};
 use bigdecimal::{BigDecimal as D, ToPrimitive};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
-use meval::Expr;
+use rustcalc::expr::Expr;
 use std::{borrow::Cow, cell::RefCell};
 
 pub(crate) struct Graph {
@@ -597,31 +597,31 @@ impl Graph {
                 let x = sample_x(count);
                 if y.is_finite() && (y - self.center[1]).abs() < half_height * 5.0 {
                     let p = point(x, y);
-                    if let Some(before) = previous {
-                        if (before.y - p.y).abs() < bounds.height() * 0.7 {
-                            painter.line_segment([before, p], stroke);
-                        }
+                    if let Some(before) = previous
+                        && (before.y - p.y).abs() < bounds.height() * 0.7
+                    {
+                        painter.line_segment([before, p], stroke);
                     }
                     previous = Some(p);
                 } else {
                     previous = None;
                 }
             }
-            if self.trace {
-                if let Some(pointer) = pointer.filter(|p| bounds.contains(*p)) {
-                    let x = self.center[0] + f64::from(pointer.x - bounds.center().x) / scale;
-                    let y = eval(x);
-                    let trace = point(x, y);
-                    if y.is_finite() && bounds.contains(trace) {
-                        painter.circle_filled(trace, 3.5, color(i));
-                        painter.text(
-                            trace + Vec2::new(6.0, -6.0),
-                            Align2::LEFT_BOTTOM,
-                            format!("({x:.3}, {y:.3})"),
-                            font(11.0),
-                            palette.ink,
-                        );
-                    }
+            if self.trace
+                && let Some(pointer) = pointer.filter(|p| bounds.contains(*p))
+            {
+                let x = self.center[0] + f64::from(pointer.x - bounds.center().x) / scale;
+                let y = eval(x);
+                let trace = point(x, y);
+                if y.is_finite() && bounds.contains(trace) {
+                    painter.circle_filled(trace, 3.5, color(i));
+                    painter.text(
+                        trace + Vec2::new(6.0, -6.0),
+                        Align2::LEFT_BOTTOM,
+                        format!("({x:.3}, {y:.3})"),
+                        font(11.0),
+                        palette.ink,
+                    );
                 }
             }
         }
@@ -642,7 +642,6 @@ fn valid(input: &str, angle: Angle) -> bool {
 // from the source expression intact when sampling each point.
 struct Curve {
     expr: Expr,
-    literals: Option<Vec<D>>,
     stack: RefCell<Vec<D>>,
 }
 impl Curve {
@@ -650,35 +649,28 @@ impl Curve {
         if text.len() > 1024 {
             return None;
         }
-        let expr = text.parse().ok()?;
-        let literals = precise::graph_literals(&expr, text);
         Some(Self {
-            expr,
-            literals,
+            expr: text.parse().ok()?,
             stack: RefCell::new(Vec::new()),
         })
     }
     fn supports(&self, x: bool, y: bool) -> bool {
-        self.expr.iter().all(|token| match token {
-            meval::tokenizer::Token::Var(v) => {
-                matches!(v.as_str(), "pi" | "e") || (x && v == "x") || (y && v == "y")
-            }
-            _ => true,
-        })
+        self.expr
+            .variables()
+            .all(|v| matches!(v, "pi" | "e") || (x && v == "x") || (y && v == "y"))
     }
     fn at(&self, angle: Angle, x: Option<f64>, y: Option<f64>) -> Option<f64> {
         let decimal = |v: f64| v.to_string().parse::<D>().ok();
         let x = x.and_then(decimal);
         let y = y.and_then(decimal);
-        let mut literals = self.literals.as_ref()?.iter();
-        precise::evaluate_tokens(
+        precise::evaluate(
             &self.expr,
             angle,
             x.as_ref(),
             y.as_ref(),
-            || literals.next().cloned(),
             &mut self.stack.borrow_mut(),
-        )?
+        )
+        .ok()?
         .to_f64()
     }
 }
@@ -729,7 +721,10 @@ fn normalize_graph(input: &str) -> String {
     result
 }
 
-fn graph_relation(input: &str, angle: Angle) -> Option<(impl Fn(f64, f64) -> f64, Relation)> {
+fn graph_relation(
+    input: &str,
+    angle: Angle,
+) -> Option<(impl Fn(f64, f64) -> f64 + use<>, Relation)> {
     let text = normalize_graph(input);
     for (operator, relation) in [
         ("<=", Relation::Less),
@@ -875,8 +870,10 @@ mod tests {
             for x in [-2.125, 0., 1., 123456.789] {
                 let d: D = x.to_string().parse().unwrap();
                 let y = D::from(2);
+                let fresh = text.parse().unwrap();
                 let expected =
-                    precise::evaluate(&curve.expr, text, Angle::Radians, Some(&d), Some(&y))
+                    precise::evaluate(&fresh, Angle::Radians, Some(&d), Some(&y), &mut Vec::new())
+                        .ok()
                         .and_then(|v| v.to_f64());
                 assert_eq!(
                     curve.at(Angle::Radians, Some(x), Some(2.)),

@@ -1,9 +1,17 @@
 [package]
 name = "calculator"
 version = "2.6.3"
-edition = "2021"
+edition = "2024"
+rust-version = "1.88"
 description = "A graphical calculator for Windows and a command-line expression calculator"
+license = "MIT"
+repository = "https://github.com/wBaob/RustCalc"
+readme = "README.md"
 default-run = "calculator"
+
+[lib]
+name = "rustcalc"
+path = "src/lib.rs"
 
 [[bin]]
 name = "calculator-gui"
@@ -11,17 +19,13 @@ path = "src/gui/main.rs"
 required-features = ["gui"]
 
 [features]
-gui = ["dep:astro-float-num", "dep:bigdecimal", "dep:getrandom", "dep:serde_json", "dep:raw-window-handle", "dep:image", "dep:eframe", "dep:chrono", "dep:meval", "dep:serde", "dep:ureq"]
+gui = ["dep:getrandom", "dep:serde_json", "dep:raw-window-handle", "dep:image", "dep:eframe", "dep:chrono", "dep:serde", "dep:ureq"]
 
 [dependencies]
-astro-float-num = { version = "0.3", default-features = false, features = ["std"], optional = true }
+astro-float-num = { version = "0.3", default-features = false, features = ["std"] }
 
 [dependencies.chrono]
 version = "0.4"
-optional = true
-
-[dependencies.meval]
-version = "0.2"
 optional = true
 
 [dependencies.serde]
@@ -62,15 +66,6 @@ optional=true
 
 [dependencies.bigdecimal]
 version = "0.4"
-optional = true
-
-[[example]]
-name = "complex_probe"
-required-features = ["gui"]
-
-[[example]]
-name = "standard_probe"
-required-features = ["gui"]
 
 [profile.release]
 lto = "thin"
@@ -104,3 +99,11 @@ opt-level = "s"
 
 [profile.release.package.accesskit_windows]
 opt-level = "s"
+
+# Windows is the supported desktop target. These backends let the GUI build and
+# its headless tests run on Linux, for example in CI.
+[target.'cfg(not(windows))'.dependencies.eframe]
+version = "0.31.1"
+optional = true
+default-features = false
+features = ["x11", "wayland"]

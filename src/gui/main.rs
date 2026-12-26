@@ -1,16 +1,15 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
-mod calculator;
 mod locale;
-use locale::{decimal, russian, tr, Language};
+use locale::{Language, decimal, russian, tr};
 mod modes;
 
-use calculator::{Action, Calculator, Operator};
 use eframe::egui::{
     self, Align2, Color32, Context, Event, FontData, FontDefinitions, FontFamily, FontId, Id, Key,
     Modifiers, Pos2, Rect, RichText, Sense, Ui, Vec2, ViewportCommand, WidgetInfo, WidgetType,
 };
 use modes::{Converter, Modes};
+use rustcalc::standard::{self as calculator, Action, Calculator, Operator};
 use std::sync::Arc;
 
 const ICON_MENU: &str = "\u{e700}";
@@ -678,20 +677,20 @@ impl App {
                         if r.dragged() {
                             delta = r.drag_delta().y * limit / travel;
                         }
-                        if r.clicked() {
-                            if let Some(pos) = r.interact_pointer_pos() {
-                                delta = if pos.y < track.top() {
-                                    -40.
-                                } else if pos.y > track.bottom() {
-                                    40.
-                                } else if pos.y < y {
-                                    -items_rect.height()
-                                } else if pos.y > y + length {
-                                    items_rect.height()
-                                } else {
-                                    0.
-                                };
-                            }
+                        if r.clicked()
+                            && let Some(pos) = r.interact_pointer_pos()
+                        {
+                            delta = if pos.y < track.top() {
+                                -40.
+                            } else if pos.y > track.bottom() {
+                                40.
+                            } else if pos.y < y {
+                                -items_rect.height()
+                            } else if pos.y > y + length {
+                                items_rect.height()
+                            } else {
+                                0.
+                            };
                         }
                         if delta != 0. {
                             out.state.offset.y = (out.state.offset.y + delta).clamp(0., limit);
@@ -1457,7 +1456,7 @@ fn load_converter_font(ctx: &Context) {
 #[cfg(windows)]
 fn installed_icon(size: u32) -> Option<image::DynamicImage> {
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn GetPackagesByPackageFamily(
             family: *const u16,
             count: *mut u32,
@@ -1494,10 +1493,11 @@ fn installed_icon(size: u32) -> Option<image::DynamicImage> {
             let root = String::from_utf16_lossy(&path[..len as usize - 1]);
             let file =
                 format!("{root}/Assets/CalculatorAppList.targetsize-{size}_altform-unplated.png");
-            if let Ok(img) = image::open(file) {
-                if img.width() == size && img.height() == size {
-                    return Some(img);
-                }
+            if let Ok(img) = image::open(file)
+                && img.width() == size
+                && img.height() == size
+            {
+                return Some(img);
             }
         }
     }
@@ -1540,7 +1540,7 @@ fn main() -> eframe::Result {
             {
                 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 #[link(name = "dwmapi.dll", kind = "raw-dylib")]
-                extern "system" {
+                unsafe extern "system" {
                     fn DwmSetWindowAttribute(
                         hwnd: isize,
                         attribute: u32,
@@ -1548,12 +1548,12 @@ fn main() -> eframe::Result {
                         size: u32,
                     ) -> i32;
                 }
-                if let Ok(handle) = creation.window_handle() {
-                    if let RawWindowHandle::Win32(win) = handle.as_raw() {
-                        // DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.
-                        unsafe {
-                            DwmSetWindowAttribute(win.hwnd.get(), 33, &2, 4);
-                        }
+                if let Ok(handle) = creation.window_handle()
+                    && let RawWindowHandle::Win32(win) = handle.as_raw()
+                {
+                    // DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.
+                    unsafe {
+                        DwmSetWindowAttribute(win.hwnd.get(), 33, &2, 4);
                     }
                 }
             }

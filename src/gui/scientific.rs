@@ -1,7 +1,7 @@
-use super::{precise, Angle};
+use super::{Angle, precise};
 use crate::locale::tr;
 use crate::modes::grid_cell;
-use crate::{caption, control, font, glyph, label, rect, semibold, Palette, Tone};
+use crate::{Palette, Tone, caption, control, font, glyph, label, rect, semibold};
 use bigdecimal::BigDecimal as D;
 use eframe::egui::{self, Align2, Key, Pos2, Rect, Ui, Vec2};
 
@@ -492,14 +492,13 @@ impl Scientific {
         expression.extend(std::iter::repeat_n(')', opens.saturating_sub(closes)));
         self.expression = expression.clone();
         let result = self.evaluate_input(&expression);
-        if let Ok(value) = &result {
-            if self
+        if let Ok(value) = &result
+            && self
                 .history
                 .last()
                 .is_none_or(|(previous, _)| previous != &expression)
-            {
-                self.history.push((expression, value.clone()));
-            }
+        {
+            self.history.push((expression, value.clone()));
         }
         self.result = Some(result);
     }
