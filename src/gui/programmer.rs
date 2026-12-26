@@ -52,6 +52,10 @@ impl Op {
             Self::Sub => left.wrapping_sub(right),
             Self::Mul => left.wrapping_mul(right),
             Self::Div | Self::Mod if right == 0 => return Err("Cannot divide by zero"),
+            // Windows Calculator rejects shifts by the word size or more.
+            Self::Lsh | Self::Rsh | Self::LogicalRsh if right >= u64::from(width) => {
+                return Err("Result is undefined")
+            }
             Self::Div => a.wrapping_div(b) as u64,
             Self::Mod => a.wrapping_rem(b) as u64,
             Self::And => left & right,
@@ -618,5 +622,18 @@ mod tests {
         assert_eq!(Op::Rsh.apply(240, 2, 8), Ok(252));
         assert_eq!(Op::LogicalRsh.apply(240, 2, 8), Ok(60));
         assert_eq!(Op::Rol.apply(129, 1, 8), Ok(3));
+        assert_eq!(Op::Ror.apply(3, 1, 8), Ok(129));
+        assert_eq!(Op::Lsh.apply(1, 7, 8), Ok(128));
+    }
+
+    #[test]
+    fn rejects_shifts_by_the_word_size_or_more() {
+        for op in [Op::Lsh, Op::Rsh, Op::LogicalRsh] {
+            assert_eq!(op.apply(1, 8, 8), Err("Result is undefined"));
+            assert_eq!(op.apply(1, 64, 64), Err("Result is undefined"));
+            // A negative amount is a large unsigned word.
+            assert_eq!(op.apply(1, mask(8), 8), Err("Result is undefined"));
+        }
+        assert_eq!(Op::Lsh.apply(1, 63, 64), Ok(1 << 63));
     }
 }
