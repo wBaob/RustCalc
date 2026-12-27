@@ -4,7 +4,7 @@
 
 A calculator for Windows written in Rust, modeled on Windows Calculator, with a desktop app and a separate command-line calculator.
 
-**Version:** 2.7.0 · **Desktop:** Windows x64
+**Version:** 2.7.1 · **Desktop:** Windows x64
 
 ## Download
 
@@ -48,7 +48,7 @@ cargo build --locked --release --features gui --bin calculator-gui
 
 Cargo writes the desktop executable to `target/release/calculator-gui.exe`.
 
-To publish a release, set the version in `Cargo.toml`, give the `Unreleased` section of `CHANGELOG.md` that version, and push a tag such as `v2.7.0`. The release workflow then builds, tests and publishes the executables.
+To publish a release, set the version in `Cargo.toml`, give the `Unreleased` section of `CHANGELOG.md` that version, and push a tag such as `v2.7.1`. The release workflow then builds, tests and publishes the executables.
 
 The separate CLI evaluates expressions with precedence and parentheses and keeps decimal digits exact. Run `cargo run --quiet -- "(2 + 3) * 4"`, or run it without an expression to enter lines one by one.
 
