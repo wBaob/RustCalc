@@ -51,6 +51,7 @@ The separate CLI evaluates expressions with precedence and parentheses and keeps
 - **Functions:** everything Scientific offers, such as `sqrt`, `sin`, `ln` and `fact` (which takes fractions through the gamma function), plus `gcd`, `lcm`, `nCr`, `nPr`, `round`, `min`, `max`, `atan2`, `hypot` and `rand()`.
 - **Input:** a comma is a decimal separator, so a semicolon separates function arguments, as in `root(8; 3)`. `%` means remainder. The multiplication sign can be left out, as in `2pi` or `3(1 + 2)`, and `π`, `√`, `²` and `³` work too.
 - **Variables:** `a = 5` stores a value for later lines, and `ans` holds the last result.
+- **Units:** `convert 5 km mi` converts between any units of the converter pages, by name or short form, such as `convert 100 °F °C`.
 - **Output:** results with more than 32 integer digits or below 1e-8 are written with one exponent, such as `1.6069380442589902755419620923412e+60`.
 - **Options:** `--rad` or `--grad` change the angle unit from degrees, `--digits N` rounds to fewer digits, `--lang en` or `--lang ru` chooses the language (by default the system's), and `--version` prints the version.
 
@@ -194,12 +195,22 @@ RustCalc itself is released under the [MIT license](LICENSE).
 ## Project structure
 
 ```text
-src/lib.rs      Calculation library shared by the app and the CLI
-src/expr.rs     Expression parser with exact decimal literals
-src/precise.rs  Scientific engine with 32 significant digits
-src/standard.rs Standard keypad engine
-src/main.rs     CLI expression evaluator
-src/gui/        Desktop application and embedded assets
+src/lib.rs          Calculation library shared by the app and the CLI
+src/expr.rs         Expression parser with exact decimal literals
+src/precise.rs      Scientific engine with 32 significant digits
+src/standard.rs     Standard keypad engine
+src/programmer.rs   Programmer keypad engine
+src/units.rs        Unit tables and conversion
+src/currency.rs     Currency cross rates
+src/dates.rs        Date difference and date arithmetic
+src/format.rs       Number formatting for every mode
+src/main.rs         CLI expression evaluator
+src/gui/main.rs     Desktop application entry point
+src/gui/app.rs      Window, Standard, panels and Settings
+src/gui/widgets.rs  Keys, labels and colors
+src/gui/locale.rs   English and Russian text
+src/gui/modes/      Scientific, Graphing, Programmer, Date and converter pages
+src/gui/assets/     Embedded icons and fonts
 .github/        Continuous integration
 examples/       Calculation benchmarks
 docs/           Russian documentation

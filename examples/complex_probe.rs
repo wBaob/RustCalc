@@ -33,7 +33,7 @@ fn main() {
                 "{} {:.1} {}",
                 k,
                 t.elapsed().as_nanos() as f64 / count as f64,
-                precise::display(&precise::compute(e, Angle::Degrees).unwrap())
+                rustcalc::format::scientific(&precise::compute(e, Angle::Degrees).unwrap())
             );
         }
     }

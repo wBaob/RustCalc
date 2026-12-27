@@ -1,5 +1,5 @@
-//! Decimal evaluation for Scientific and Graphing, rounded for display to
-//! 32 significant digits.
+//! Decimal evaluation for Scientific, Graphing and the command line.
+//! [`crate::format::scientific`] rounds results for display.
 
 use crate::Angle;
 use crate::expr::{Expr, Op, Syntax, Token};
@@ -776,46 +776,13 @@ fn unary(f: &str, a: D, angle: Angle) -> Result<D, EvalError> {
     })
 }
 
-/// Significant digits that Scientific and the command line show.
-pub const DISPLAY_DIGITS: u64 = 32;
 /// Largest `n` for which `fact(n)` is evaluated.
 pub const MAX_FACTORIAL: u32 = 1000;
-
-/// Rounds to 32 significant digits, the precision Scientific shows.
-///
-/// Numbers from 1e-8 up to 32 integer digits are written in full. Others use
-/// one digit before the point and a signed exponent, such as `1.5e+40`.
-pub fn display(value: &D) -> String {
-    display_digits(value, DISPLAY_DIGITS)
-}
-
-/// Like [`display`], rounded to `digits` significant digits, at most 32.
-pub fn display_digits(value: &D, digits: u64) -> String {
-    let digits = digits.clamp(1, DISPLAY_DIGITS);
-    let rounded = value
-        .with_precision_round(
-            std::num::NonZeroU64::new(digits).unwrap(),
-            bigdecimal::RoundingMode::HalfEven,
-        )
-        .normalized();
-    if rounded.is_zero() {
-        return "0".into();
-    }
-    let (digits, scale) = rounded.as_bigint_and_exponent();
-    let exponent = rounded.digits() as i64 - scale - 1;
-    if (-8..DISPLAY_DIGITS as i64).contains(&exponent) {
-        return rounded.to_plain_string();
-    }
-    let sign = if digits < BigInt::zero() { "-" } else { "" };
-    let text = digits.magnitude().to_string();
-    let (first, rest) = text.split_at(1);
-    let point = if rest.is_empty() { "" } else { "." };
-    format!("{sign}{first}{point}{rest}e{exponent:+}")
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::{scientific as display, scientific_digits as display_digits};
     #[test]
     fn checks_functions_against_100_digit_references() {
         for (input, expected) in [

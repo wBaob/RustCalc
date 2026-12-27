@@ -1,3 +1,4 @@
+use chrono::{NaiveDate, Weekday};
 use std::{cell::Cell, path::PathBuf};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +52,11 @@ impl Language {
             Self::English => false,
         });
     }
+}
+
+/// The character between groups of three integer digits.
+pub fn group_separator() -> char {
+    if russian() { '\u{a0}' } else { ',' }
 }
 
 pub fn decimal(text: &str) -> String {
@@ -310,7 +316,111 @@ pub fn tr(text: &str) -> &str {
         "Zebibytes" => "зебибайт",
         "Zetabits" => "Зетабиты",
         "Zetabytes" => "Зетабайты",
+        "About equal to" => "Примерно равно",
+        "Updated" => "Обновлено",
+        "United States - Dollar" => "США - Доллар",
+        "Kazakhstan - Tenge" => "Казахстан - Тенге",
+        "Euro Area - Euro" => "Еврозона - Евро",
+        "Russia - Ruble" => "Россия - Рубль",
+        "Select which app theme to display" => "Выберите тему приложения",
+        "Could not save the theme" => "Не удалось сохранить тему",
+        "UI assets © Microsoft Corporation." => "Ресурсы интерфейса © Microsoft.",
+        "Send feedback" => "Отправить отзыв",
+        "To learn how you can contribute to RustCalc, check out the project on " => {
+            "Узнайте, как принять участие в разработке RustCalc, на "
+        }
+        "Calculat..." => "Калькул…",
+        "Bit" => "Бит",
         _ => text,
+    }
+}
+
+/// A count of years, months, weeks or days, such as "2 days" or "2 дня".
+pub fn duration(count: u32, unit: &str) -> String {
+    if !russian() {
+        return format!("{count} {unit}{}", if count == 1 { "" } else { "s" });
+    }
+    let forms = match unit {
+        "year" => ["год", "года", "лет"],
+        "month" => ["месяц", "месяца", "месяцев"],
+        "week" => ["неделя", "недели", "недель"],
+        _ => ["день", "дня", "дней"],
+    };
+    let index = match (count % 100, count % 10) {
+        (11..=14, _) => 2,
+        (_, 1) => 0,
+        (_, 2..=4) => 1,
+        _ => 2,
+    };
+    format!("{count} {}", forms[index])
+}
+
+/// A date as the calendar button shows it.
+pub fn short_date(date: NaiveDate) -> String {
+    if russian() {
+        date.format("%d.%m.%Y").to_string()
+    } else {
+        date.format("%B %-d, %Y").to_string()
+    }
+}
+
+/// A date with its weekday, as a calculated date shows.
+pub fn long_date(date: NaiveDate) -> String {
+    if russian() {
+        short_date(date)
+    } else {
+        date.format("%A, %B %-d, %Y").to_string()
+    }
+}
+
+/// A local file time, as the currency rates' date shows.
+pub fn date_time(time: chrono::DateTime<chrono::Local>) -> String {
+    time.format(if russian() {
+        "%d.%m.%Y %H:%M"
+    } else {
+        "%-m/%-d/%Y %-I:%M %p"
+    })
+    .to_string()
+}
+
+/// The name of a month, counted from 0 for January.
+pub fn month_name(month0: u32) -> String {
+    const RUSSIAN: [&str; 12] = [
+        "Январь",
+        "Февраль",
+        "Март",
+        "Апрель",
+        "Май",
+        "Июнь",
+        "Июль",
+        "Август",
+        "Сентябрь",
+        "Октябрь",
+        "Ноябрь",
+        "Декабрь",
+    ];
+    if russian() {
+        RUSSIAN[month0 as usize % 12].to_owned()
+    } else {
+        NaiveDate::from_ymd_opt(2001, month0 % 12 + 1, 1)
+            .map(|date| date.format("%B").to_string())
+            .unwrap_or_default()
+    }
+}
+
+/// The calendar's weekday headings, and how many cells precede a month
+/// that starts on `first`. Russian weeks start on Monday.
+pub fn weekdays(first: Weekday) -> ([&'static str; 7], u32) {
+    if russian() {
+        (
+            ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"],
+            first.num_days_from_monday(),
+        )
+    } else {
+        (
+            ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"],
+            first.num_days_from_sunday(),
+        )
     }
 }
 
