@@ -9,6 +9,13 @@ Versions below correspond to the original commits and package versions in Cargo.
 - Report Programmer shifts by the word size or more as undefined, as Windows Calculator does.
 - Build the desktop app on Linux for headless tests and add GitHub Actions for Linux, Windows and the minimum Rust version.
 - Move to Rust 2024 with Rust 1.88 as the minimum version, and release RustCalc under the MIT license.
+- Write very large and very small results with one exponent style, such as `1.6069380442589902755419620923412e+60`, in the CLI and Scientific.
+- Accept `;` between function arguments, so the CLI can call `root`, `logbase` and `pow`, and say when a function gets the wrong number of arguments.
+- Report results that are too large as out of range instead of undefined, and `0^-1` as division by zero.
+- Show why Scientific and Graphing have no value: division by zero, overflow or invalid input.
+- Read implied multiplication in Graphing, such as `x sin(x)`, `2abs(x)`, `2exp(x)` and `2e`, and keep `2 3` from becoming 23.
+- Use exact unit definitions for miles per hour, knots, kilometers per hour, electron volts, binary data units above pebibytes, pressure units and a few other ratios. Some results now differ from Windows Calculator, which rounds these ratios.
+- Point the feedback and project links in Settings to the RustCalc repository.
 
 ## [2.6.3](https://github.com/wBaob/RustCalc/releases/tag/v2.6.3)
 

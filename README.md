@@ -44,7 +44,7 @@ cargo test --locked --features gui
 cargo build --locked --release --features gui --bin calculator-gui
 ```
 
-Cargo writes the desktop executable to `target/release/calculator-gui.exe`. The separate CLI evaluates expressions with precedence and parentheses, keeps decimal digits exact and accepts Scientific functions such as `sqrt`, `sin` and `ln`. Angles are in degrees. Run `cargo run --quiet -- "(2 + 3) * 4"`. In the CLI, `%` means remainder and a comma is a decimal separator.
+Cargo writes the desktop executable to `target/release/calculator-gui.exe`. The separate CLI evaluates expressions with precedence and parentheses, keeps decimal digits exact and accepts Scientific functions such as `sqrt`, `sin` and `ln`. Angles are in degrees. Run `cargo run --quiet -- "(2 + 3) * 4"`. In the CLI, `%` means remainder and a comma is a decimal separator, so a semicolon separates function arguments, as in `root(8; 3)` or `logbase(8; 2)`. Results with more than 32 integer digits or below 1e-8 are written with one exponent, such as `1.6069380442589902755419620923412e+60`.
 
 ## Version 2.6.3 optimization results
 

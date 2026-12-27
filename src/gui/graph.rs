@@ -391,9 +391,16 @@ impl Graph {
                                 remove = Some(i);
                             }
                         });
-                        if !equation.trim().is_empty() && !valid(equation, self.angle) {
+                        let problem = if equation.trim().is_empty() {
+                            None
+                        } else if !valid(equation, self.angle) {
+                            Some("Invalid expression")
+                        } else {
+                            constant_error(equation, self.angle)
+                        };
+                        if let Some(problem) = problem {
                             ui.label(
-                                RichText::new(tr("Invalid expression"))
+                                RichText::new(tr(problem))
                                     .color(palette.secondary)
                                     .size(12.0),
                             );
@@ -638,6 +645,17 @@ fn valid(input: &str, angle: Angle) -> bool {
     expression.supports(!vertical, false)
 }
 
+/// Why an expression without `x` or `y`, such as `y=1/0`, draws nothing.
+fn constant_error(input: &str, angle: Angle) -> Option<&'static str> {
+    let (curve, _) = graph_expression(input)?;
+    if !curve.supports(false, false) {
+        return None;
+    }
+    precise::evaluate(&curve.expr, angle, None, None, &mut Vec::new())
+        .err()
+        .map(super::error_message)
+}
+
 // Only raster coordinates cross the floating-point boundary. Keep literals
 // from the source expression intact when sampling each point.
 struct Curve {
@@ -697,26 +715,96 @@ enum Relation {
     More,
 }
 
+/// Names that a graph expression can use between functions.
+const GRAPH_NAMES: [&str; 4] = ["x", "y", "pi", "e"];
+
+/// The longest function, variable or constant name at the start of `text`.
+fn known_name(text: &str) -> Option<&str> {
+    let run = text
+        .find(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+        .unwrap_or(text.len());
+    (1..=run)
+        .rev()
+        .map(|end| &text[..end])
+        .find(|name| GRAPH_NAMES.contains(name) || precise::is_function(name))
+}
+
+/// Writes the multiplications that graph input leaves out, such as `2x`,
+/// `x sin(x)`, `2abs(x)` or `(x+1)(x-1)`.
 fn normalize_graph(input: &str) -> String {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Last {
+        Start,
+        Number,
+        // A variable, a constant or a closing parenthesis.
+        Value,
+        Function,
+        Other,
+    }
     let plain = normalize(&crate::locale::math_input(input))
         .replace('≤', "<=")
         .replace('≥', ">=");
-    let mut result = String::with_capacity(plain.len());
-    let mut previous = ' ';
-    for ch in plain.chars() {
+    let mut result = String::with_capacity(plain.len() + 8);
+    let mut last = Last::Start;
+    let mut gap = false;
+    let mut rest = plain.as_str();
+    while let Some(ch) = rest.chars().next() {
         if ch.is_whitespace() {
+            gap = true;
+            rest = &rest[ch.len_utf8()..];
             continue;
         }
-        if ((previous.is_ascii_digit() || previous == ')') && matches!(ch, 'x' | 'y' | '('))
-            || (matches!(previous, 'x' | 'y') && matches!(ch, 'x' | 'y' | '('))
-            || (previous == ')' && ch.is_ascii_digit())
-            || ((previous.is_ascii_digit() || previous == ')')
-                && matches!(ch, 's' | 'c' | 't' | 'p' | 'l'))
-        {
-            result.push('*');
-        }
-        result.push(ch);
-        previous = ch;
+        let follows_value = matches!(last, Last::Number | Last::Value);
+        let (token, kind) = if ch.is_ascii_digit() || ch == '.' {
+            let mut end = rest
+                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .unwrap_or(rest.len());
+            // Keep an exponent such as 2e3 or 1.5E-4 in the number.
+            let tail = &rest.as_bytes()[end..];
+            if matches!(tail.first(), Some(b'e' | b'E')) {
+                let sign = usize::from(matches!(tail.get(1), Some(b'+' | b'-')));
+                if tail.get(1 + sign).is_some_and(u8::is_ascii_digit) {
+                    end += 1 + sign;
+                    end += rest[end..]
+                        .find(|c: char| !c.is_ascii_digit())
+                        .unwrap_or(rest.len() - end);
+                }
+            }
+            if last == Last::Value || (last == Last::Number && !gap) {
+                result.push('*');
+            } else if last == Last::Number {
+                // Keep separate numbers apart, so 2 3 stays an error.
+                result.push(' ');
+            }
+            (&rest[..end], Last::Number)
+        } else if ch.is_ascii_alphabetic() || ch == '_' {
+            if follows_value {
+                result.push('*');
+            }
+            match known_name(rest) {
+                Some(name) if precise::is_function(name) => (name, Last::Function),
+                Some(name) => (name, Last::Value),
+                None => {
+                    let end = rest
+                        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .unwrap_or(rest.len());
+                    (&rest[..end], Last::Other)
+                }
+            }
+        } else if ch == '(' {
+            if follows_value {
+                result.push('*');
+            }
+            ("(", Last::Other)
+        } else if ch == ')' {
+            (")", Last::Value)
+        } else {
+            (&rest[..ch.len_utf8()], Last::Other)
+        };
+        result.push_str(token);
+        rest = &rest[token.len()..];
+        last = kind;
+        gap = false;
     }
     result
 }
@@ -896,6 +984,51 @@ mod tests {
             "2*sin(x)+x*(x+1)+2*pi"
         );
         assert_eq!(normalize_graph("xx+yy"), "x*x+y*y");
+        for (input, expected) in [
+            ("x sin(x)", "x*sin(x)"),
+            ("xsin(x)", "x*sin(x)"),
+            ("2abs(x)", "2*abs(x)"),
+            ("2exp(x)", "2*exp(x)"),
+            ("2e", "2*e"),
+            ("2ex", "2*e*x"),
+            ("2e3x", "2e3*x"),
+            ("1.5E-4 x", "1.5E-4*x"),
+            ("(x+1)(x-1)", "(x+1)*(x-1)"),
+            ("(x)2", "(x)*2"),
+            ("x2", "x*2"),
+            ("2 3", "2 3"),
+            ("y = 2 x", "y=2*x"),
+            ("log2(x)+sinh(x)", "log2(x)+sinh(x)"),
+            ("logbase(x, 2)", "logbase(x,2)"),
+            ("2pi x", "2*pi*x"),
+            ("2foo(x)", "2*foo(x)"),
+        ] {
+            assert_eq!(normalize_graph(input), expected, "{input}");
+        }
+        assert!(graph_expression("2 3").is_none());
+        for (text, x, y) in [
+            ("y=x sin(x)", 2., 2. * 2f64.sin()),
+            ("y=2abs(x)", -3., 6.),
+            ("2exp(x)", 0., 2.),
+        ] {
+            let (curve, _) = graph_expression(text).unwrap();
+            let value = curve.at(Angle::Radians, Some(x), None).unwrap();
+            assert!((value - y).abs() < 1e-12, "{text}");
+        }
+        assert_eq!(
+            constant_error("y=1/0", Angle::Radians),
+            Some("Cannot divide by zero")
+        );
+        assert_eq!(
+            constant_error("y=10^1000000", Angle::Radians),
+            Some("Overflow")
+        );
+        assert_eq!(
+            constant_error("y=sqrt(-1)", Angle::Radians),
+            Some("Invalid input")
+        );
+        assert_eq!(constant_error("y=x/0", Angle::Radians), None);
+        assert_eq!(constant_error("y=2", Angle::Radians), None);
         let (expression, vertical) = graph_expression("y=x²-3").unwrap();
         assert!(!vertical);
         assert_eq!(expression.at(Angle::Radians, Some(2.), None).unwrap(), 1.0);

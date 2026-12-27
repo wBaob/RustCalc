@@ -7,6 +7,7 @@ use std::process::ExitCode;
 const HELP: &str = "Калькулятор поддерживает +, -, *, /, %, ^ и скобки. % — остаток от деления.\n\
                     Числа считаются в десятичной записи без ошибок округления, до 32 значащих цифр.\n\
                     Доступны функции вроде sqrt, sin, ln, fact и константы pi и e. Углы в градусах.\n\
+                    Аргументы функций разделяются точкой с запятой: root(8; 3), logbase(8; 2).\n\
                     Введите выражение (например, (2 + 3) * 4) или «выход».\n\
                     Пример запуска с аргументом — calculator \"(2 + 3) * 4\".";
 
@@ -30,9 +31,17 @@ fn eval_message(error: EvalError) -> String {
     match error {
         EvalError::DivisionByZero => "Деление на ноль.".into(),
         EvalError::UnknownVariable(name) => format!("Неизвестное имя «{name}»."),
-        EvalError::UnknownFunction(name, _) => {
-            format!("Неизвестная функция «{name}» или неверное число аргументов.")
+        EvalError::UnknownFunction(name, _) => format!("Неизвестная функция «{name}»."),
+        EvalError::WrongArgumentCount { name, expected, .. } => {
+            if expected == 1 {
+                format!("Функция «{name}» принимает один аргумент.")
+            } else {
+                format!(
+                    "Функция «{name}» принимает {expected} аргумента через точку с запятой, например {name}(8; 3)."
+                )
+            }
         }
+        EvalError::InvalidExpression => "Неверная запись выражения.".into(),
         EvalError::OutOfRange => "Результат вышел за пределы диапазона чисел.".into(),
         EvalError::Undefined => "Результат не определён в действительных числах.".into(),
     }
@@ -168,6 +177,10 @@ mod tests {
             ("sin(30)", "0.5"),
             ("ln(e)", "1"),
             ("abs(-2,5)", "2.5"),
+            ("root(8; 3)", "2"),
+            ("logbase(8;2)", "3"),
+            ("pow(2; 10)", "1024"),
+            ("root(-8; 3) + 0,5", "-1.5"),
         ]);
         assert!(
             calculate("pi")
@@ -186,6 +199,44 @@ mod tests {
         }
         assert_eq!(calculate("1/0"), Err("Деление на ноль.".into()));
         assert_eq!(calculate("q"), Err("Неизвестное имя «q».".into()));
+        assert_eq!(
+            calculate("nope(2)"),
+            Err("Неизвестная функция «nope».".into())
+        );
+        assert_eq!(
+            calculate("root(8)"),
+            Err(
+                "Функция «root» принимает 2 аргумента через точку с запятой, например root(8; 3)."
+                    .into()
+            )
+        );
+        assert_eq!(
+            calculate("sqrt(4; 2)"),
+            Err("Функция «sqrt» принимает один аргумент.".into())
+        );
+    }
+
+    #[test]
+    fn writes_large_numbers_with_a_single_exponent() {
+        assert_values(&[
+            ("2^200", "1.6069380442589902755419620923412e+60"),
+            ("10^40", "1e+40"),
+            ("1e-50", "1e-50"),
+            ("1/7e30", "1.4285714285714285714285714285714e-31"),
+        ]);
+    }
+
+    #[test]
+    fn reports_overflow_separately_from_undefined_results() {
+        let overflow = Err("Результат вышел за пределы диапазона чисел.".into());
+        for input in ["10^1000000", "exp(100000)", "fact(1001)"] {
+            assert_eq!(calculate(input), overflow, "{input}");
+        }
+        assert_eq!(
+            calculate("fact(0,5)"),
+            Err("Результат не определён в действительных числах.".into())
+        );
+        assert_eq!(calculate("0^-1"), Err("Деление на ноль.".into()));
     }
 
     #[test]

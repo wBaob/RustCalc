@@ -1,5 +1,7 @@
 // Unit names, order and ratios are adapted from Microsoft Calculator (MIT).
-// See LICENSE-MICROSOFT-CALCULATOR.
+// See LICENSE-MICROSOFT-CALCULATOR. Where a unit has an exact definition, its
+// ratio follows that definition instead of a rounded binary value. A ratio
+// written as a/b is divided with the decimal engine's 100-digit precision.
 use super::Unit;
 
 pub const VOLUME: &[Unit] = &[
@@ -17,7 +19,7 @@ pub const VOLUME: &[Unit] = &[
     Unit::new("Cubic inches", "16.387064", "0.0"),
     Unit::new("Cubic feet", "28316.846592", "0.0"),
     Unit::new("Cubic yards", "764554.857984", "0.0"),
-    Unit::new("Teaspoons (UK)", "5.919388020833333", "0.0"),
+    Unit::new("Teaspoons (UK)", "28.4130625/4.8", "0.0"),
     Unit::new("Tablespoons (UK)", "17.7581640625", "0.0"),
     Unit::new("Fluid ounces (UK)", "28.4130625", "0.0"),
     Unit::new("Pints (UK)", "568.26125", "0.0"),
@@ -64,12 +66,12 @@ pub const TEMPERATURE: &[Unit] = &[
 ];
 
 pub const ENERGY: &[Unit] = &[
-    Unit::new("Electron volts", "1.602176565e-19", "0.0"),
+    Unit::new("Electron volts", "1.602176634e-19", "0.0"),
     Unit::new("Joules", "1.0", "0.0"),
     Unit::new("Kilojoules", "1000.0", "0.0"),
     Unit::new("Thermal calories", "4.184", "0.0"),
     Unit::new("Food calories", "4184.0", "0.0"),
-    Unit::new("Foot-pounds", "1.3558179483314", "0.0"),
+    Unit::new("Foot-pounds", "1.3558179483314004", "0.0"),
     Unit::new("British thermal units", "1055.056", "0.0"),
     Unit::new("Kilowatt-hours", "3600000.0", "0.0"),
 ];
@@ -85,16 +87,16 @@ pub const AREA: &[Unit] = &[
     Unit::new("Square yards", "0.83612736", "0.0"),
     Unit::new("Acres", "4046.8564224", "0.0"),
     Unit::new("Square miles", "2589988.110336", "0.0"),
-    Unit::new("Pyeong", "3.3057851239669422", "0.0"),
+    Unit::new("Pyeong", "400/121", "0.0"),
 ];
 
 pub const SPEED: &[Unit] = &[
     Unit::new("Centimeters per second", "1.0", "0.0"),
     Unit::new("Meters per second", "100.0", "0.0"),
-    Unit::new("Kilometers per hour", "27.77777777777778", "0.0"),
+    Unit::new("Kilometers per hour", "250/9", "0.0"),
     Unit::new("Feet per second", "30.48", "0.0"),
-    Unit::new("Miles per hour", "44.7", "0.0"),
-    Unit::new("Knots", "51.44", "0.0"),
+    Unit::new("Miles per hour", "44.704", "0.0"),
+    Unit::new("Knots", "463/9", "0.0"),
     Unit::new("Mach", "34030.0", "0.0"),
 ];
 
@@ -112,9 +114,9 @@ pub const TIME: &[Unit] = &[
 pub const POWER: &[Unit] = &[
     Unit::new("Watts", "1.0", "0.0"),
     Unit::new("Kilowatts", "1000.0", "0.0"),
-    Unit::new("Horsepower (US)", "745.6998715822702", "0.0"),
-    Unit::new("Foot-pounds/minute", "0.0225969658055233", "0.0"),
-    Unit::new("BTUs/minute", "17.58426666666667", "0.0"),
+    Unit::new("Horsepower (US)", "745.69987158227022", "0.0"),
+    Unit::new("Foot-pounds/minute", "1.3558179483314004/60", "0.0"),
+    Unit::new("BTUs/minute", "1055.056/60", "0.0"),
 ];
 
 pub const DATA: &[Unit] = &[
@@ -142,26 +144,26 @@ pub const DATA: &[Unit] = &[
     Unit::new("Petabytes", "1000000000.0", "0.0"),
     Unit::new("Pebibytes", "1125899906.842624", "0.0"),
     Unit::new("Exabits", "125000000000.0", "0.0"),
-    Unit::new("Exbibits", "144115188075.85587", "0.0"),
+    Unit::new("Exbibits", "144115188075.855872", "0.0"),
     Unit::new("Exabytes", "1000000000000.0", "0.0"),
-    Unit::new("Exbibytes", "1152921504606.847", "0.0"),
+    Unit::new("Exbibytes", "1152921504606.846976", "0.0"),
     Unit::new("Zetabits", "125000000000000.0", "0.0"),
-    Unit::new("Zebibits", "147573952589676.4", "0.0"),
+    Unit::new("Zebibits", "147573952589676.412928", "0.0"),
     Unit::new("Zetabytes", "1000000000000000.0", "0.0"),
-    Unit::new("Zebibytes", "1180591620717411.2", "0.0"),
+    Unit::new("Zebibytes", "1180591620717411.303424", "0.0"),
     Unit::new("Yottabits", "1.25e+17", "0.0"),
-    Unit::new("Yobibits", "1.5111572745182864e+17", "0.0"),
+    Unit::new("Yobibits", "151115727451828646.838272", "0.0"),
     Unit::new("Yottabytes", "1e+18", "0.0"),
-    Unit::new("Yobibytes", "1.208925819614629e+18", "0.0"),
+    Unit::new("Yobibytes", "1208925819614629174.706176", "0.0"),
 ];
 
 pub const PRESSURE: &[Unit] = &[
     Unit::new("Atmospheres", "1.0", "0.0"),
-    Unit::new("Bars", "0.9869232667160128", "0.0"),
-    Unit::new("Kilopascals", "0.0098692326671601", "0.0"),
-    Unit::new("Millimeters of mercury ", "0.0013155687145324", "0.0"),
-    Unit::new("Pascals", "9.869232667160129e-06", "0.0"),
-    Unit::new("Pounds per square inch", "0.068045961016531", "0.0"),
+    Unit::new("Bars", "100000/101325", "0.0"),
+    Unit::new("Kilopascals", "1000/101325", "0.0"),
+    Unit::new("Millimeters of mercury ", "133.322387415/101325", "0.0"),
+    Unit::new("Pascals", "1/101325", "0.0"),
+    Unit::new("Pounds per square inch", "4.4482216152605/65.370837", "0.0"),
 ];
 
 pub const ANGLE: &[Unit] = &[
