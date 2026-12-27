@@ -4,6 +4,13 @@ Versions below correspond to the original commits and package versions in Cargo.
 
 ## Unreleased
 
+- Read implied multiplication such as `2pi` and `3(1 + 2)`, and the symbols `π`, `√`, `∛`, `²` and `³`, in every mode and in the CLI.
+- Evaluate factorials of fractions and negative fractions with the gamma function, as Windows Calculator does.
+- Add `gcd`, `lcm`, `nCr`, `nPr`, `round`, `min`, `max`, `atan2`, `hypot` and `rand()`.
+- Keep the constant `e` instead of recomputing it for every use, which makes expressions with `e` about five times faster.
+- Store variables with `a = 5` and reuse the last result as `ans` in the CLI.
+- Add the CLI options `--version`, `--rad`, `--grad`, `--digits` and `--lang`, with English messages and help. The CLI now follows the system language.
+
 - Share the calculation engines through a `rustcalc` library and replace the unmaintained `meval` parser with one that keeps decimal literals exact.
 - Evaluate command-line expressions with the decimal engine, including Scientific functions and the constants `pi` and `e`.
 - Report Programmer shifts by the word size or more as undefined, as Windows Calculator does.

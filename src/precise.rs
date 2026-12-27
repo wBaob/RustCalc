@@ -73,8 +73,18 @@ fn trig(name: &str, x: D, angle: Angle) -> Option<D> {
 }
 
 use astro_float_num::{BigFloat as F, Consts, Radix, RoundingMode};
-thread_local! {static CACHE:std::cell::RefCell<Option<Consts>>=std::cell::RefCell::new(Consts::new().ok());}
-static INV_PI: LazyLock<D> = LazyLock::new(|| D::from(1) / D::new(PI.clone(), 64));
+thread_local! {
+    static CACHE: std::cell::RefCell<Option<Consts>> = std::cell::RefCell::new(Consts::new().ok());
+}
+/// Bits of precision for functions evaluated in binary floating point.
+const FLOAT_BITS: usize = 256;
+static PI_DECIMAL: LazyLock<D> = LazyLock::new(|| D::new(PI.clone(), 64));
+static E: LazyLock<D> = LazyLock::new(|| {
+    "2.7182818284590452353602874713526624977572470936999595749669676277"
+        .parse()
+        .unwrap()
+});
+static INV_PI: LazyLock<D> = LazyLock::new(|| D::from(1) / &*PI_DECIMAL);
 static LN2: LazyLock<D> = LazyLock::new(|| {
     "0.69314718055994530941723212145817656807550013436025525412068000949"
         .parse()
@@ -91,7 +101,7 @@ fn product<const B: u128>(x: u128, y: u128) -> u128 {
 /// Results too large or too small to keep are out of range; values outside a
 /// function's domain are undefined.
 fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalError> {
-    use EvalError::{OutOfRange, Undefined};
+    use EvalError::Undefined;
     // In the central interval each Taylor term stays below 4. Split
     // the product into base-10^18 limbs to avoid overflowing u128.
     if matches!(name, "sinh" | "cosh")
@@ -137,7 +147,7 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalErr
             return Ok(match angle {
                 Angle::Degrees => D::from(k * 30),
                 Angle::Gradians => D::from(k * 100) / 3,
-                Angle::Radians => D::new(PI.clone(), 64) * k / 6,
+                Angle::Radians => &*PI_DECIMAL * k / 6,
             });
         }
     }
@@ -266,32 +276,234 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalErr
             "acoth" => inv(&x).atanh(p, r, c),
             _ => return Err(Undefined),
         };
-        if y.is_nan() {
-            return Err(Undefined);
-        }
-        // Only growth functions reach infinity by overflowing. Elsewhere an
-        // infinite result is a pole, such as ln(0) or atanh(1).
-        if y.is_inf() {
-            return Err(if matches!(name, "exp" | "pow" | "sinh" | "cosh") {
-                OutOfRange
-            } else {
-                Undefined
-            });
-        }
-        if y.exponent().is_some_and(|e| e.unsigned_abs() > 33000) {
-            return Err(OutOfRange);
-        }
-        let mut v = y
-            .format(Radix::Dec, r, c)
-            .ok()
-            .and_then(|text| text.parse::<D>().ok())
-            .ok_or(Undefined)?;
+        let mut v = to_decimal(&y, matches!(name, "exp" | "pow" | "sinh" | "cosh"), c)?;
         if matches!(name, "asin" | "acos" | "atan" | "asec" | "acsc" | "acot")
             && angle != Angle::Radians
         {
-            v = v * (if angle == Angle::Degrees { 180 } else { 200 }) / D::new(PI.clone(), 64);
+            v = v * (if angle == Angle::Degrees { 180 } else { 200 }) / &*PI_DECIMAL;
         }
         Ok(v)
+    })
+}
+
+/// Converts a binary result. Only growth functions reach infinity by
+/// overflowing; elsewhere an infinite result is a pole, such as ln(0).
+fn to_decimal(y: &F, growth: bool, c: &mut Consts) -> Result<D, EvalError> {
+    use EvalError::{OutOfRange, Undefined};
+    if y.is_nan() {
+        return Err(Undefined);
+    }
+    if y.is_inf() {
+        return Err(if growth { OutOfRange } else { Undefined });
+    }
+    if y.exponent().is_some_and(|e| e.unsigned_abs() > 33000) {
+        return Err(OutOfRange);
+    }
+    y.format(Radix::Dec, RoundingMode::ToEven, c)
+        .ok()
+        .and_then(|text| text.parse::<D>().ok())
+        .ok_or(Undefined)
+}
+
+fn to_float(value: &D, c: &mut Consts) -> F {
+    F::parse(
+        &value.to_string(),
+        Radix::Dec,
+        FLOAT_BITS,
+        RoundingMode::ToEven,
+        c,
+    )
+}
+
+/// Bernoulli numbers B2 to B40 for the Stirling series of ln Γ.
+const BERNOULLI: [(&str, u64); 20] = [
+    ("1", 6),
+    ("-1", 30),
+    ("1", 42),
+    ("-1", 30),
+    ("5", 66),
+    ("-691", 2730),
+    ("7", 6),
+    ("-3617", 510),
+    ("43867", 798),
+    ("-174611", 330),
+    ("854513", 138),
+    ("-236364091", 2730),
+    ("8553103", 6),
+    ("-23749461029", 870),
+    ("8615841276005", 14322),
+    ("-7709321041217", 510),
+    ("2577687858367", 6),
+    ("-26315271553053477373", 1919190),
+    ("2929993913841559", 6),
+    ("-261082718496449122051", 13530),
+];
+
+/// Γ(z) for a real z that is not a pole. Arguments below 1/2 use the
+/// reflection formula; the rest are shifted to at least 40, where twenty
+/// terms of the Stirling series leave an error far below 32 digits.
+fn gamma_float(z: &D, c: &mut Consts) -> F {
+    let (p, r) = (FLOAT_BITS, RoundingMode::ToEven);
+    let one = F::from_u64(1, p);
+    if *z < D::new(5.into(), 1) {
+        let pi = c.pi(p, r);
+        let sine = pi.mul(&to_float(z, c), p, r).sin(p, r, c);
+        let reflected = gamma_float(&(D::from(1) - z), c);
+        return pi.div(&sine.mul(&reflected, p, r), p, r);
+    }
+    let shift = (D::from(40) - z)
+        .with_scale_round(0, bigdecimal::RoundingMode::Ceiling)
+        .to_u32()
+        .unwrap_or(0);
+    let mut w = to_float(z, c);
+    let mut product = one.clone();
+    for _ in 0..shift {
+        product = product.mul(&w, p, r);
+        w = w.add(&one, p, r);
+    }
+    let half = one.div(&F::from_u64(2, p), p, r);
+    let two_pi = c.pi(p, r).mul(&F::from_u64(2, p), p, r);
+    let mut ln = w
+        .sub(&half, p, r)
+        .mul(&w.ln(p, r, c), p, r)
+        .sub(&w, p, r)
+        .add(&half.mul(&two_pi.ln(p, r, c), p, r), p, r);
+    let square = w.mul(&w, p, r);
+    let mut power = w.clone();
+    for (k, (numerator, denominator)) in (1u64..).zip(BERNOULLI) {
+        let numerator = F::parse(numerator, Radix::Dec, p, r, c);
+        let denominator = F::from_u64(denominator * 2 * k * (2 * k - 1), p);
+        ln = ln.add(&numerator.div(&denominator.mul(&power, p, r), p, r), p, r);
+        power = power.mul(&square, p, r);
+    }
+    ln.exp(p, r, c).div(&product, p, r)
+}
+
+/// Γ(z), which `fact` uses for numbers that are not whole.
+fn gamma(z: &D) -> Result<D, EvalError> {
+    CACHE.with(|cache| {
+        let mut borrow = cache.borrow_mut();
+        let c = borrow.as_mut().ok_or(EvalError::Undefined)?;
+        let y = to_decimal(&gamma_float(z, c), true, c)?;
+        // Write a huge Γ as a whole number, so its size is limited by its
+        // digits, as for whole factorials, and not by its exponent.
+        Ok(if y.fractional_digit_count() < 0 {
+            y.with_scale(0)
+        } else {
+            y
+        })
+    })
+}
+
+/// A whole number, or `Undefined` for any other value.
+fn whole(value: &D) -> Result<BigInt, EvalError> {
+    if !value.is_integer() {
+        return Err(EvalError::Undefined);
+    }
+    Ok(value.with_scale(0).into_bigint_and_exponent().0)
+}
+
+/// Results of combinatorial functions stop growing past this many bits,
+/// about 4200 decimal digits, before the evaluator's digit limit applies.
+const MAX_PRODUCT_BITS: u64 = 14_000;
+
+/// nCr and nPr for whole numbers n ≥ r ≥ 0; both are 0 when r > n.
+fn arrangements(n: &D, r: &D, choose: bool) -> Result<D, EvalError> {
+    use EvalError::{OutOfRange, Undefined};
+    let (n, r) = (whole(n)?, whole(r)?);
+    if n < BigInt::zero() || r < BigInt::zero() {
+        return Err(Undefined);
+    }
+    if r > n {
+        return Ok(D::zero());
+    }
+    let k = if choose { r.clone().min(&n - &r) } else { r };
+    let mut result = BigInt::from(1);
+    let mut i = BigInt::zero();
+    while i < k {
+        result *= &n - &i;
+        i += 1;
+        if choose {
+            result /= &i;
+        }
+        if result.bits() > MAX_PRODUCT_BITS {
+            return Err(OutOfRange);
+        }
+    }
+    Ok(D::from(result))
+}
+
+fn gcd(mut a: BigInt, mut b: BigInt) -> BigInt {
+    while !b.is_zero() {
+        let rest = &a % &b;
+        a = b;
+        b = rest;
+    }
+    a
+}
+
+/// Half a turn in the current angle unit.
+fn half_turn(angle: Angle) -> D {
+    match angle {
+        Angle::Degrees => D::from(180),
+        Angle::Gradians => D::from(200),
+        Angle::Radians => PI_DECIMAL.clone(),
+    }
+}
+
+/// The angle of the point (x, y), from minus to plus half a turn.
+fn atan2(y: &D, x: &D, angle: Angle) -> Result<D, EvalError> {
+    if x.is_zero() {
+        if y.is_zero() {
+            return Err(EvalError::Undefined);
+        }
+        let quarter = half_turn(angle) / 2;
+        return Ok(if *y > D::zero() { quarter } else { -quarter });
+    }
+    let base = extended("atan", &(y / x), None, angle)?;
+    Ok(if *x > D::zero() {
+        base
+    } else if *y >= D::zero() {
+        base + half_turn(angle)
+    } else {
+        base - half_turn(angle)
+    })
+}
+
+/// A random number from 0 up to 1, with the randomness that seeds hash maps.
+fn random_unit() -> D {
+    use std::hash::{BuildHasher, RandomState};
+    let bits = RandomState::new().hash_one(std::time::SystemTime::now());
+    D::from(bits) / D::from(1u128 << 64)
+}
+
+fn binary(f: &str, a: D, b: D, angle: Angle) -> Result<D, EvalError> {
+    use EvalError::Undefined;
+    Ok(match f {
+        "gcd" | "lcm" => {
+            let (m, n) = (whole(&a)?, whole(&b)?);
+            let divisor = gcd(m.clone(), n.clone());
+            if f == "gcd" {
+                D::from(divisor).abs()
+            } else if divisor.is_zero() {
+                D::zero()
+            } else {
+                D::from(m * n / divisor).abs()
+            }
+        }
+        "nCr" | "nPr" => arrangements(&a, &b, f == "nCr")?,
+        "round" => {
+            let places = b
+                .to_i64()
+                .filter(|n| b == *n && (-100..=100).contains(n))
+                .ok_or(Undefined)?;
+            a.with_scale_round(places, bigdecimal::RoundingMode::HalfUp)
+        }
+        "min" => a.min(b),
+        "max" => a.max(b),
+        "hypot" => (&a * &a + &b * &b).sqrt().ok_or(Undefined)?,
+        "atan2" => atan2(&a, &b, angle)?,
+        _ => extended(f, &a, Some(&b), angle)?,
     })
 }
 
@@ -353,6 +565,7 @@ const FUNCTIONS: &[(&str, usize)] = &[
     ("asin", 1),
     ("asinh", 1),
     ("atan", 1),
+    ("atan2", 2),
     ("atanh", 1),
     ("cbrt", 1),
     ("ceil", 1),
@@ -368,12 +581,22 @@ const FUNCTIONS: &[(&str, usize)] = &[
     ("fact", 1),
     ("floor", 1),
     ("frac", 1),
+    ("gcd", 2),
+    ("hypot", 2),
+    ("lcm", 2),
     ("ln", 1),
     ("log", 1),
     ("log2", 1),
     ("logbase", 2),
+    ("max", 2),
+    ("min", 2),
+    ("nCr", 2),
+    ("nPr", 2),
     ("pow", 2),
+    ("rand", 0),
     ("root", 2),
+    ("round", 1),
+    ("round", 2),
     ("sec", 1),
     ("sech", 1),
     ("sin", 1),
@@ -424,16 +647,38 @@ pub fn evaluate(
     y: Option<&D>,
     stack: &mut Vec<D>,
 ) -> Result<D, EvalError> {
+    evaluate_with(
+        expr,
+        angle,
+        |name| match name {
+            "x" => x.cloned(),
+            "y" => y.cloned(),
+            _ => None,
+        },
+        stack,
+    )
+}
+
+/// Evaluates a parsed expression, reading names through `variable` before
+/// the constants `pi` and `e`.
+pub fn evaluate_with(
+    expr: &Expr,
+    angle: Angle,
+    variable: impl Fn(&str) -> Option<D>,
+    stack: &mut Vec<D>,
+) -> Result<D, EvalError> {
     use EvalError::{DivisionByZero, Undefined};
     stack.clear();
     for token in expr.tokens() {
         let value = match token {
             Token::Number(n) => n.clone(),
-            Token::Var(name) => match (name.as_str(), x, y) {
-                ("x", Some(x), _) | ("y", _, Some(x)) => x.clone(),
-                ("pi", ..) => D::new(PI.clone(), 64),
-                ("e", ..) => extended("exp", &D::from(1), None, angle)?,
-                _ => return Err(EvalError::UnknownVariable(name.clone())),
+            Token::Var(name) => match variable(name) {
+                Some(value) => value,
+                None => match name.as_str() {
+                    "pi" => PI_DECIMAL.clone(),
+                    "e" => E.clone(),
+                    _ => return Err(EvalError::UnknownVariable(name.clone())),
+                },
             },
             Token::Negate => -stack.pop().ok_or(Undefined)?,
             Token::Binary(op) => {
@@ -465,13 +710,17 @@ pub fn evaluate(
                         None => EvalError::UnknownFunction(f.clone(), *arguments),
                     });
                 }
-                if *arguments == 2 {
-                    let b = stack.pop().ok_or(Undefined)?;
-                    let a = stack.pop().ok_or(Undefined)?;
-                    extended(f, &a, Some(&b), angle)?
-                } else {
-                    let a = stack.pop().ok_or(Undefined)?;
-                    unary(f, a, angle)?
+                match arguments {
+                    0 => random_unit(),
+                    1 => {
+                        let a = stack.pop().ok_or(Undefined)?;
+                        unary(f, a, angle)?
+                    }
+                    _ => {
+                        let b = stack.pop().ok_or(Undefined)?;
+                        let a = stack.pop().ok_or(Undefined)?;
+                        binary(f, a, b, angle)?
+                    }
                 }
             }
         };
@@ -494,13 +743,11 @@ fn unary(f: &str, a: D, angle: Angle) -> Result<D, EvalError> {
         "ceil" => a.with_scale_round(0, bigdecimal::RoundingMode::Ceiling),
         "frac" => &a - a.with_scale(0),
         "trunc" => a.with_scale(0),
+        "round" => a.with_scale_round(0, bigdecimal::RoundingMode::HalfUp),
+        "fact" if a.abs() > MAX_FACTORIAL => return Err(OutOfRange),
+        // Numbers that are not whole use Γ(x + 1), as Windows Calculator does.
+        "fact" if !a.is_integer() => gamma(&(a + 1))?,
         "fact" => {
-            if a < D::zero() || !a.is_integer() {
-                return Err(Undefined);
-            }
-            if a > MAX_FACTORIAL {
-                return Err(OutOfRange);
-            }
             let n = a.to_u32().ok_or(Undefined)?;
             (1..=n).fold(D::from(1), |v, k| v * k)
         }
@@ -539,9 +786,15 @@ pub const MAX_FACTORIAL: u32 = 1000;
 /// Numbers from 1e-8 up to 32 integer digits are written in full. Others use
 /// one digit before the point and a signed exponent, such as `1.5e+40`.
 pub fn display(value: &D) -> String {
+    display_digits(value, DISPLAY_DIGITS)
+}
+
+/// Like [`display`], rounded to `digits` significant digits, at most 32.
+pub fn display_digits(value: &D, digits: u64) -> String {
+    let digits = digits.clamp(1, DISPLAY_DIGITS);
     let rounded = value
         .with_precision_round(
-            std::num::NonZeroU64::new(DISPLAY_DIGITS).unwrap(),
+            std::num::NonZeroU64::new(digits).unwrap(),
             bigdecimal::RoundingMode::HalfEven,
         )
         .normalized();
@@ -663,6 +916,96 @@ mod tests {
     }
 
     #[test]
+    fn extends_factorials_with_the_gamma_function() {
+        // References from mpmath at 50 digits, rounded to 32.
+        for (input, expected) in [
+            ("fact(0.5)", "0.88622692545275801364908374167057"),
+            ("fact(-0.5)", "1.7724538509055160272981674833411"),
+            ("fact(10.5)", "11899423.083962248457013028738683"),
+            ("fact(-2.5)", "2.3632718012073547030642233111215"),
+            ("fact(-10.25)", "0.0000069503384943770399587513279605074"),
+            ("fact(0.001)", "0.99942377248459546611498220129964"),
+            ("fact(33.3)", "2.4933633396420613004613580627819e+37"),
+            ("fact(170.5)", "9.483367566824799336253405469205e+307"),
+            ("fact(999.5)", "1.2723011956950554641822441803774e+2566"),
+        ] {
+            assert_eq!(
+                display(&compute(input, Angle::Degrees).unwrap()),
+                expected,
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn evaluates_number_theory_rounding_and_two_argument_functions() {
+        for (input, angle, expected) in [
+            ("gcd(12, 18)", Angle::Degrees, "6"),
+            ("gcd(-12, 18)", Angle::Degrees, "6"),
+            ("gcd(0, 0)", Angle::Degrees, "0"),
+            ("lcm(4, -6)", Angle::Degrees, "12"),
+            ("lcm(0, 5)", Angle::Degrees, "0"),
+            ("nCr(52, 5)", Angle::Degrees, "2598960"),
+            ("nCr(5, 7)", Angle::Degrees, "0"),
+            ("nPr(10, 3)", Angle::Degrees, "720"),
+            (
+                "nCr(10^30, 2)",
+                Angle::Degrees,
+                "4.999999999999999999999999999995e+59",
+            ),
+            ("round(2.5)", Angle::Degrees, "3"),
+            ("round(-2.5)", Angle::Degrees, "-3"),
+            ("round(1234.5678, 2)", Angle::Degrees, "1234.57"),
+            ("round(1234.5678, -2)", Angle::Degrees, "1200"),
+            ("min(2, -3)", Angle::Degrees, "-3"),
+            ("max(2, -3)", Angle::Degrees, "2"),
+            ("hypot(5, 12)", Angle::Degrees, "13"),
+            ("atan2(1, 1)", Angle::Degrees, "45"),
+            ("atan2(-1, -1)", Angle::Gradians, "-150"),
+            ("atan2(1, 0)", Angle::Degrees, "90"),
+            (
+                "atan2(0, -1)",
+                Angle::Radians,
+                "3.1415926535897932384626433832795",
+            ),
+            ("2pi", Angle::Degrees, "6.283185307179586476925286766559"),
+            ("e", Angle::Degrees, "2.7182818284590452353602874713527"),
+        ] {
+            assert_eq!(
+                display(&compute(input, angle).unwrap()),
+                expected,
+                "{input}"
+            );
+        }
+        let random = compute("rand()", Angle::Degrees).unwrap();
+        assert!(random >= D::zero() && random < 1);
+        assert_ne!(random, compute("rand()", Angle::Degrees).unwrap());
+    }
+
+    #[test]
+    fn rounds_to_fewer_digits_on_request() {
+        let third = compute("1/3", Angle::Degrees).unwrap();
+        assert_eq!(display_digits(&third, 5), "0.33333");
+        assert_eq!(display_digits(&D::from(123456789), 3), "123000000");
+        assert_eq!(display_digits(&third, 100), display(&third));
+    }
+
+    #[test]
+    fn reads_variables_before_constants() {
+        let expr: Expr = "2a + e".parse().unwrap();
+        let value = evaluate_with(
+            &expr,
+            Angle::Degrees,
+            |name| (name == "a").then(|| D::from(3)),
+            &mut Vec::new(),
+        );
+        assert_eq!(
+            display(&value.unwrap()),
+            "8.7182818284590452353602874713527"
+        );
+    }
+
+    #[test]
     fn tells_overflow_from_undefined_results() {
         use EvalError::{DivisionByZero, OutOfRange, Undefined};
         for (input, error) in [
@@ -671,7 +1014,13 @@ mod tests {
             ("exp(10000000000)", OutOfRange),
             ("fact(1001)", OutOfRange),
             ("fact(1e12)", OutOfRange),
-            ("fact(0.5)", Undefined),
+            ("fact(-2)", Undefined),
+            ("gcd(1.5, 2)", Undefined),
+            ("nCr(-1, 2)", Undefined),
+            ("round(1, 0.5)", Undefined),
+            ("atan2(0, 0)", Undefined),
+            ("nCr(100000, 50000)", OutOfRange),
+            ("nPr(10^20, 2000)", OutOfRange),
             ("fact(-1)", Undefined),
             ("sqrt(-1)", Undefined),
             ("asin(2)", Undefined),

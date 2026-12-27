@@ -24,21 +24,10 @@ fn error_message(error: EvalError) -> &'static str {
     }
 }
 
-fn normalize(expression: &str) -> String {
-    expression
-        .replace(['×', '·'], "*")
-        .replace('÷', "/")
-        .replace('−', "-")
-        .replace('π', "pi")
-        .replace('√', "sqrt")
-        .replace('²', "^2")
-        .replace('³', "^3")
-}
-
 #[cfg(test)]
 fn evaluate(expression: &str, angle: Angle) -> Result<f64, &'static str> {
     use bigdecimal::ToPrimitive;
-    precise::compute(&normalize(expression), angle)
+    precise::compute(expression, angle)
         .map_err(error_message)
         .and_then(|v| v.to_f64().ok_or("Overflow"))
 }

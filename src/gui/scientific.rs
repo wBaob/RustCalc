@@ -478,7 +478,7 @@ impl Scientific {
 
     fn evaluate_input(&self, expression: &str) -> Result<D, &'static str> {
         let input = crate::locale::math_input(expression);
-        precise::compute(&super::normalize(&input), self.angle).map_err(super::error_message)
+        precise::compute(&input, self.angle).map_err(super::error_message)
     }
 
     fn calculate(&mut self) {

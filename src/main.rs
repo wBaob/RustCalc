@@ -1,90 +1,380 @@
+use bigdecimal::BigDecimal as D;
 use rustcalc::Angle;
 use rustcalc::expr::{Expr, ParseError, Syntax};
 use rustcalc::precise::{self, EvalError};
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 
-const HELP: &str = "Калькулятор поддерживает +, -, *, /, %, ^ и скобки. % — остаток от деления.\n\
-                    Числа считаются в десятичной записи без ошибок округления, до 32 значащих цифр.\n\
-                    Доступны функции вроде sqrt, sin, ln, fact и константы pi и e. Углы в градусах.\n\
-                    Аргументы функций разделяются точкой с запятой: root(8; 3), logbase(8; 2).\n\
-                    Введите выражение (например, (2 + 3) * 4) или «выход».\n\
-                    Пример запуска с аргументом — calculator \"(2 + 3) * 4\".";
+const HELP_RU: &str = "\
+Калькулятор поддерживает +, -, *, /, %, ^ и скобки. % — остаток от деления.
+Числа считаются в десятичной записи без ошибок округления, до 32 значащих цифр.
+Доступны функции вроде sqrt, sin, ln, fact, gcd, nCr, round, rand() и константы pi и e.
+Аргументы функций разделяются точкой с запятой: root(8; 3), logbase(8; 2).
+Знак умножения можно опустить: 2pi, 3(1 + 2). Понимаются π, √, ², ³.
+Запятая отделяет дробную часть: 1,5 — это полтора.
+Переменные: a = 5, затем a * 2. ans — последний результат.
+Введите выражение (например, (2 + 3) * 4) или «выход».
+
+Запуск: calculator [параметры] [выражение]
+  --deg, --rad, --grad  единица углов (по умолчанию градусы)
+  --digits N            показывать N значащих цифр, от 1 до 32
+  --lang ru|en          язык сообщений
+  -h, --help            эта справка
+  -V, --version         версия";
+
+const HELP_EN: &str = "\
+The calculator supports +, -, *, /, %, ^ and parentheses. % is the remainder.
+Numbers are exact decimals, shown with up to 32 significant digits.
+Functions include sqrt, sin, ln, fact, gcd, nCr, round and rand(), and the
+constants pi and e. Separate function arguments with a semicolon: root(8; 3).
+The multiplication sign can be left out: 2pi, 3(1 + 2). π, √, ² and ³ work too.
+A comma is a decimal separator: 1,5 is one and a half.
+Variables: a = 5, then a * 2. ans is the last result.
+Enter an expression such as (2 + 3) * 4, or exit.
+
+Usage: calculator [options] [expression]
+  --deg, --rad, --grad  angle unit (degrees by default)
+  --digits N            show N significant digits, from 1 to 32
+  --lang en|ru          language of messages
+  -h, --help            this help
+  -V, --version         version";
 
 /// Commas are decimal separators here, as in Russian: 1,5 is 1.5.
 const SYNTAX: Syntax = Syntax {
     decimal_comma: true,
 };
 
-fn parse_message(error: ParseError) -> String {
-    match error {
-        ParseError::UnexpectedEnd => "Ожидалось число или «(», но выражение закончилось.".into(),
-        ParseError::Unexpected(ch) => format!("Неожиданный символ «{ch}»."),
-        ParseError::MissingCloseParen => "Ожидалась закрывающая скобка «)».".into(),
-        ParseError::InvalidNumber(literal) => format!("Неверная запись числа «{literal}»."),
-        ParseError::NumberTooLong => "Слишком длинное число.".into(),
-        ParseError::TooDeep => "Слишком много вложенных операций.".into(),
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lang {
+    English,
+    Russian,
 }
 
-fn eval_message(error: EvalError) -> String {
-    match error {
-        EvalError::DivisionByZero => "Деление на ноль.".into(),
-        EvalError::UnknownVariable(name) => format!("Неизвестное имя «{name}»."),
-        EvalError::UnknownFunction(name, _) => format!("Неизвестная функция «{name}»."),
-        EvalError::WrongArgumentCount { name, expected, .. } => {
-            if expected == 1 {
-                format!("Функция «{name}» принимает один аргумент.")
+impl Lang {
+    /// Russian when the system's language is Russian, otherwise English.
+    fn system() -> Self {
+        #[cfg(windows)]
+        {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn GetUserDefaultUILanguage() -> u16;
+            }
+            // SAFETY: This Win32 query takes no arguments and returns a value by copy.
+            // The low ten bits of LANGID identify the primary display language.
+            if unsafe { GetUserDefaultUILanguage() } & 0x03ff == 0x19 {
+                return Self::Russian;
+            }
+            Self::English
+        }
+        #[cfg(not(windows))]
+        {
+            let russian = ["LC_ALL", "LC_MESSAGES", "LANG"]
+                .into_iter()
+                .filter_map(std::env::var_os)
+                .find(|value| !value.is_empty())
+                .is_some_and(|value| value.to_string_lossy().starts_with("ru"));
+            if russian {
+                Self::Russian
             } else {
-                format!(
-                    "Функция «{name}» принимает {expected} аргумента через точку с запятой, например {name}(8; 3)."
-                )
+                Self::English
             }
         }
-        EvalError::InvalidExpression => "Неверная запись выражения.".into(),
-        EvalError::OutOfRange => "Результат вышел за пределы диапазона чисел.".into(),
-        EvalError::Undefined => "Результат не определён в действительных числах.".into(),
+    }
+
+    fn pick(self, english: &'static str, russian: &'static str) -> &'static str {
+        match self {
+            Self::English => english,
+            Self::Russian => russian,
+        }
     }
 }
 
-fn calculate(expression: &str) -> Result<String, String> {
-    let expr = Expr::parse(expression, SYNTAX).map_err(parse_message)?;
-    let value = precise::evaluate(&expr, Angle::Degrees, None, None, &mut Vec::new())
-        .map_err(eval_message)?;
-    Ok(precise::display(&value))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Options {
+    lang: Lang,
+    angle: Angle,
+    digits: u64,
 }
 
-fn report(expression: &str, stdout: &mut impl Write) -> io::Result<bool> {
-    match calculate(expression) {
+/// Why a line has no result.
+#[derive(Debug, PartialEq)]
+enum Failure {
+    Parse(ParseError),
+    Eval(EvalError),
+    /// An assignment to a constant, a function or `ans`.
+    ReservedName(String),
+}
+
+impl Failure {
+    fn message(&self, lang: Lang) -> String {
+        match lang {
+            Lang::Russian => self.russian(),
+            Lang::English => self.english(),
+        }
+    }
+
+    fn english(&self) -> String {
+        let text = match self {
+            Self::Parse(error) => error.to_string(),
+            Self::Eval(EvalError::WrongArgumentCount { name, expected, .. }) if *expected > 1 => {
+                format!(
+                    "'{name}' takes {expected} arguments separated by semicolons, as in {name}(8; 3)"
+                )
+            }
+            Self::Eval(error) => error.to_string(),
+            Self::ReservedName(name) => format!("'{name}' is reserved and cannot be assigned"),
+        };
+        let mut chars = text.chars();
+        chars.next().map_or_else(String::new, |first| {
+            format!("{}{}.", first.to_uppercase(), chars.as_str())
+        })
+    }
+
+    fn russian(&self) -> String {
+        match self {
+            Self::Parse(error) => match error {
+                ParseError::UnexpectedEnd => {
+                    "Ожидалось число или «(», но выражение закончилось.".into()
+                }
+                ParseError::Unexpected(ch) => format!("Неожиданный символ «{ch}»."),
+                ParseError::MissingCloseParen => "Ожидалась закрывающая скобка «)».".into(),
+                ParseError::InvalidNumber(literal) => {
+                    format!("Неверная запись числа «{literal}».")
+                }
+                ParseError::NumberTooLong => "Слишком длинное число.".into(),
+                ParseError::TooDeep => "Слишком много вложенных операций.".into(),
+            },
+            Self::Eval(error) => match error {
+                EvalError::DivisionByZero => "Деление на ноль.".into(),
+                EvalError::UnknownVariable(name) => format!("Неизвестное имя «{name}»."),
+                EvalError::UnknownFunction(name, _) => format!("Неизвестная функция «{name}»."),
+                EvalError::WrongArgumentCount { name, expected, .. } => match expected {
+                    0 => format!("Функция «{name}» вызывается без аргументов: {name}()."),
+                    1 => format!("Функция «{name}» принимает один аргумент."),
+                    _ => format!(
+                        "Функция «{name}» принимает {expected} аргумента через точку с запятой, например {name}(8; 3)."
+                    ),
+                },
+                EvalError::InvalidExpression => "Неверная запись выражения.".into(),
+                EvalError::OutOfRange => "Результат вышел за пределы диапазона чисел.".into(),
+                EvalError::Undefined => "Результат не определён в действительных числах.".into(),
+            },
+            Self::ReservedName(name) => {
+                format!("Имя «{name}» занято, ему нельзя присвоить значение.")
+            }
+        }
+    }
+}
+
+/// Variables and the last result, kept between lines.
+#[derive(Default)]
+struct Session {
+    variables: HashMap<String, D>,
+    answer: Option<D>,
+    stack: Vec<D>,
+}
+
+/// Splits `name = expression` when the left side is a plain name.
+fn assignment(line: &str) -> Option<(&str, &str)> {
+    let (name, expression) = line.split_once('=')?;
+    let name = name.trim();
+    let mut chars = name.chars();
+    let first = chars.next()?;
+    let plain = (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+    plain.then_some((name, expression))
+}
+
+impl Session {
+    fn evaluate(&mut self, expression: &str, angle: Angle) -> Result<D, Failure> {
+        let expr = Expr::parse(expression, SYNTAX).map_err(Failure::Parse)?;
+        let (variables, answer) = (&self.variables, &self.answer);
+        precise::evaluate_with(
+            &expr,
+            angle,
+            |name| match name {
+                "ans" => answer.clone(),
+                _ => variables.get(name).cloned(),
+            },
+            &mut self.stack,
+        )
+        .map_err(Failure::Eval)
+    }
+
+    /// Evaluates one line and returns the text to print.
+    fn line(&mut self, line: &str, options: Options) -> Result<String, Failure> {
+        let show = |value: &D| precise::display_digits(value, options.digits);
+        if let Some((name, expression)) = assignment(line) {
+            if matches!(name, "ans" | "pi" | "e") || precise::is_function(name) {
+                return Err(Failure::ReservedName(name.into()));
+            }
+            let value = self.evaluate(expression, options.angle)?;
+            let text = format!("{name} = {}", show(&value));
+            self.variables.insert(name.into(), value.clone());
+            self.answer = Some(value);
+            return Ok(text);
+        }
+        let value = self.evaluate(line, options.angle)?;
+        let text = show(&value);
+        self.answer = Some(value);
+        Ok(text)
+    }
+}
+
+/// What the arguments ask for.
+#[derive(Debug, PartialEq)]
+enum Request {
+    Help,
+    Version,
+    /// Evaluate the expression, or read lines from standard input when empty.
+    Run(String),
+}
+
+fn parse_arguments(
+    arguments: impl IntoIterator<Item = OsString>,
+    options: &mut Options,
+) -> Result<Request, String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut arguments = arguments.into_iter();
+    while let Some(argument) = arguments.next() {
+        let Some(text) = argument.to_str() else {
+            return Err(options
+                .lang
+                .pick(
+                    "An argument is not valid Unicode text.",
+                    "Аргумент не является текстом в Юникоде.",
+                )
+                .into());
+        };
+        // Options come first. Everything from the first other word on is
+        // the expression, so -5 + 2 is read as an expression.
+        if !words.is_empty() {
+            words.push(text.to_owned());
+            continue;
+        }
+        let (flag, inline) = match text.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_owned())),
+            _ => (text, None),
+        };
+        let lang = options.lang;
+        let mut value = |name: &str| {
+            inline
+                .clone()
+                .or_else(|| arguments.next()?.into_string().ok())
+                .ok_or_else(|| match lang {
+                    Lang::English => format!("{name} needs a value."),
+                    Lang::Russian => format!("Параметру {name} нужно значение."),
+                })
+        };
+        match flag {
+            "-h" | "--help" => return Ok(Request::Help),
+            "-V" | "--version" => return Ok(Request::Version),
+            "--deg" => options.angle = Angle::Degrees,
+            "--rad" => options.angle = Angle::Radians,
+            "--grad" => options.angle = Angle::Gradians,
+            "--lang" => {
+                options.lang = match value("--lang")?.as_str() {
+                    "en" => Lang::English,
+                    "ru" => Lang::Russian,
+                    other => {
+                        return Err(match lang {
+                            Lang::English => format!("Unknown language '{other}'. Use en or ru."),
+                            Lang::Russian => {
+                                format!("Неизвестный язык «{other}». Выберите en или ru.")
+                            }
+                        });
+                    }
+                }
+            }
+            "--digits" => {
+                let text = value("--digits")?;
+                options.digits = text
+                    .parse()
+                    .ok()
+                    .filter(|digits| (1..=precise::DISPLAY_DIGITS).contains(digits))
+                    .ok_or_else(|| match lang {
+                        Lang::English => {
+                            format!("--digits takes a number from 1 to 32, not '{text}'.")
+                        }
+                        Lang::Russian => {
+                            format!("--digits принимает число от 1 до 32, а не «{text}».")
+                        }
+                    })?;
+            }
+            _ if flag.starts_with("--") => {
+                return Err(match lang {
+                    Lang::English => format!("Unknown option '{flag}'. See --help."),
+                    Lang::Russian => format!("Неизвестный параметр «{flag}». См. --help."),
+                });
+            }
+            _ => words.push(text.to_owned()),
+        }
+    }
+    Ok(Request::Run(words.join(" ")))
+}
+
+fn report(
+    session: &mut Session,
+    line: &str,
+    options: Options,
+    stdout: &mut impl Write,
+) -> io::Result<bool> {
+    match session.line(line, options) {
         Ok(value) => {
             writeln!(stdout, "{value}")?;
             Ok(true)
         }
         Err(error) => {
-            writeln!(io::stderr().lock(), "Ошибка: {error}")?;
+            let prefix = options.lang.pick("Error", "Ошибка");
+            writeln!(
+                io::stderr().lock(),
+                "{prefix}: {}",
+                error.message(options.lang)
+            )?;
             Ok(false)
         }
     }
 }
 
 fn run() -> io::Result<bool> {
-    let arguments: Vec<_> = std::env::args().skip(1).collect();
-    let stdin = io::stdin();
+    let mut options = Options {
+        lang: Lang::system(),
+        angle: Angle::Degrees,
+        digits: precise::DISPLAY_DIGITS,
+    };
     let std_output = io::stdout();
-    let interactive = stdin.is_terminal() && std_output.is_terminal();
     let mut stdout = std_output.lock();
-
-    if matches!(arguments.as_slice(), [flag] if flag == "--help" || flag == "-h") {
-        writeln!(stdout, "{HELP}")?;
-        return Ok(true);
+    let request = match parse_arguments(std::env::args_os().skip(1), &mut options) {
+        Ok(request) => request,
+        Err(message) => {
+            let prefix = options.lang.pick("Error", "Ошибка");
+            writeln!(io::stderr().lock(), "{prefix}: {message}")?;
+            return Ok(false);
+        }
+    };
+    let help = options.lang.pick(HELP_EN, HELP_RU);
+    let expression = match request {
+        Request::Help => {
+            writeln!(stdout, "{help}")?;
+            return Ok(true);
+        }
+        Request::Version => {
+            writeln!(stdout, "RustCalc {}", env!("CARGO_PKG_VERSION"))?;
+            return Ok(true);
+        }
+        Request::Run(expression) => expression,
+    };
+    let mut session = Session::default();
+    if !expression.is_empty() {
+        return report(&mut session, &expression, options, &mut stdout);
     }
 
-    if !arguments.is_empty() {
-        return report(&arguments.join(" "), &mut stdout);
-    }
-
+    let stdin = io::stdin();
+    let interactive = stdin.is_terminal() && std_output.is_terminal();
     if interactive {
-        writeln!(stdout, "{HELP}")?;
+        writeln!(stdout, "{help}")?;
     }
     let mut succeeded = true;
     let mut input = stdin.lock();
@@ -105,7 +395,7 @@ fn run() -> io::Result<bool> {
         match expression {
             "" => continue,
             "exit" | "quit" | "выход" => break,
-            _ => succeeded &= report(expression, &mut stdout)?,
+            _ => succeeded &= report(&mut session, expression, options, &mut stdout)?,
         }
     }
     Ok(interactive || succeeded)
@@ -117,7 +407,7 @@ fn main() -> ExitCode {
         Ok(false) => ExitCode::FAILURE,
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(error) => {
-            let _ = writeln!(io::stderr().lock(), "Ошибка ввода-вывода: {error}");
+            let _ = writeln!(io::stderr().lock(), "I/O error: {error}");
             ExitCode::FAILURE
         }
     }
@@ -125,7 +415,19 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::calculate;
+    use super::*;
+
+    const RUSSIAN: Options = Options {
+        lang: Lang::Russian,
+        angle: Angle::Degrees,
+        digits: precise::DISPLAY_DIGITS,
+    };
+
+    fn calculate(input: &str) -> Result<String, String> {
+        Session::default()
+            .line(input, RUSSIAN)
+            .map_err(|error| error.message(Lang::Russian))
+    }
 
     fn assert_values(cases: &[(&str, &str)]) {
         for (input, expected) in cases {
@@ -190,6 +492,27 @@ mod tests {
     }
 
     #[test]
+    fn evaluates_new_functions_and_symbols() {
+        assert_values(&[
+            ("gcd(12; 18)", "6"),
+            ("lcm(4; 6)", "12"),
+            ("nCr(5; 2)", "10"),
+            ("nPr(5; 2)", "20"),
+            ("round(2,5)", "3"),
+            ("round(3,14159; 2)", "3.14"),
+            ("min(3; -1) + max(3; -1)", "2"),
+            ("hypot(3; 4)", "5"),
+            ("atan2(1; -1)", "135"),
+            ("fact(0,5)", "0.88622692545275801364908374167057"),
+            ("2π", "6.283185307179586476925286766559"),
+            ("√16 + 5² + ∛8", "31"),
+            ("2(3 + 4)", "14"),
+        ]);
+        let random: D = calculate("rand()").unwrap().parse().unwrap();
+        assert!(random >= <D as bigdecimal::Zero>::zero() && random < 1);
+    }
+
+    #[test]
     fn rejects_invalid_input_and_undefined_results() {
         for input in [
             "", "2+", "2 3", "()", "(2+3", "2+3)", "2**3", ".", "1e+", "1..2", "2x", "1/0", "1%-0",
@@ -233,7 +556,7 @@ mod tests {
             assert_eq!(calculate(input), overflow, "{input}");
         }
         assert_eq!(
-            calculate("fact(0,5)"),
+            calculate("fact(-1)"),
             Err("Результат не определён в действительных числах.".into())
         );
         assert_eq!(calculate("0^-1"), Err("Деление на ноль.".into()));
@@ -247,5 +570,71 @@ mod tests {
         assert_eq!(calculate(&flat).as_deref(), Ok("1001"));
         assert!(calculate(&"9".repeat(10_000)).is_err());
         assert!(calculate("10^1000000").is_err());
+    }
+
+    #[test]
+    fn keeps_variables_and_the_last_answer() {
+        let mut session = Session::default();
+        let mut line = |text: &str| session.line(text, RUSSIAN);
+        assert_eq!(line("a = 2 + 3"), Ok("a = 5".into()));
+        assert_eq!(line("a * 2"), Ok("10".into()));
+        assert_eq!(line("ans + 1"), Ok("11".into()));
+        assert_eq!(line("rate_2 = ans / 2"), Ok("rate_2 = 5.5".into()));
+        assert_eq!(line("2rate_2"), Ok("11".into()));
+        assert_eq!(line("pi = 3"), Err(Failure::ReservedName("pi".into())));
+        assert_eq!(line("sin = 3"), Err(Failure::ReservedName("sin".into())));
+        assert_eq!(line("ans = 3"), Err(Failure::ReservedName("ans".into())));
+        assert!(line("b").is_err());
+        assert!(line("2 = 3").is_err());
+    }
+
+    #[test]
+    fn reads_options_before_the_expression() {
+        let parse = |words: &[&str]| {
+            let mut options = RUSSIAN;
+            let request = parse_arguments(words.iter().map(OsString::from), &mut options);
+            (request, options)
+        };
+        let (request, options) = parse(&["--rad", "--digits", "5", "--lang=en", "sin(pi/6)"]);
+        assert_eq!(request, Ok(Request::Run("sin(pi/6)".into())));
+        assert_eq!(options.angle, Angle::Radians);
+        assert_eq!(options.digits, 5);
+        assert_eq!(options.lang, Lang::English);
+        assert_eq!(parse(&["-V"]).0, Ok(Request::Version));
+        assert_eq!(parse(&["--help"]).0, Ok(Request::Help));
+        assert_eq!(
+            parse(&["-5", "+", "2"]).0,
+            Ok(Request::Run("-5 + 2".into()))
+        );
+        assert_eq!(parse(&["2", "--rad"]).0, Ok(Request::Run("2 --rad".into())));
+        assert!(parse(&["--digits", "40"]).0.is_err());
+        assert!(parse(&["--digits"]).0.is_err());
+        assert!(parse(&["--lang", "de"]).0.is_err());
+        assert!(parse(&["--nope"]).0.is_err());
+    }
+
+    #[test]
+    fn writes_messages_in_english_and_rounds_to_the_requested_digits() {
+        let options = Options {
+            lang: Lang::English,
+            angle: Angle::Radians,
+            digits: 5,
+        };
+        let mut session = Session::default();
+        assert_eq!(session.line("pi", options), Ok("3.1416".into()));
+        assert_eq!(
+            session
+                .line("1/0", options)
+                .unwrap_err()
+                .message(Lang::English),
+            "Division by zero."
+        );
+        assert_eq!(
+            session
+                .line("root(8)", options)
+                .unwrap_err()
+                .message(Lang::English),
+            "'root' takes 2 arguments separated by semicolons, as in root(8; 3)."
+        );
     }
 }

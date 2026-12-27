@@ -44,7 +44,15 @@ cargo test --locked --features gui
 cargo build --locked --release --features gui --bin calculator-gui
 ```
 
-Cargo writes the desktop executable to `target/release/calculator-gui.exe`. The separate CLI evaluates expressions with precedence and parentheses, keeps decimal digits exact and accepts Scientific functions such as `sqrt`, `sin` and `ln`. Angles are in degrees. Run `cargo run --quiet -- "(2 + 3) * 4"`. In the CLI, `%` means remainder and a comma is a decimal separator, so a semicolon separates function arguments, as in `root(8; 3)` or `logbase(8; 2)`. Results with more than 32 integer digits or below 1e-8 are written with one exponent, such as `1.6069380442589902755419620923412e+60`.
+Cargo writes the desktop executable to `target/release/calculator-gui.exe`.
+
+The separate CLI evaluates expressions with precedence and parentheses and keeps decimal digits exact. Run `cargo run --quiet -- "(2 + 3) * 4"`, or run it without an expression to enter lines one by one.
+
+- **Functions:** everything Scientific offers, such as `sqrt`, `sin`, `ln` and `fact` (which takes fractions through the gamma function), plus `gcd`, `lcm`, `nCr`, `nPr`, `round`, `min`, `max`, `atan2`, `hypot` and `rand()`.
+- **Input:** a comma is a decimal separator, so a semicolon separates function arguments, as in `root(8; 3)`. `%` means remainder. The multiplication sign can be left out, as in `2pi` or `3(1 + 2)`, and `π`, `√`, `²` and `³` work too.
+- **Variables:** `a = 5` stores a value for later lines, and `ans` holds the last result.
+- **Output:** results with more than 32 integer digits or below 1e-8 are written with one exponent, such as `1.6069380442589902755419620923412e+60`.
+- **Options:** `--rad` or `--grad` change the angle unit from degrees, `--digits N` rounds to fewer digits, `--lang en` or `--lang ru` chooses the language (by default the system's), and `--version` prints the version.
 
 ## Version 2.6.3 optimization results
 
