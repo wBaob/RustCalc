@@ -842,7 +842,7 @@ impl App {
         heading(ui, "About");
         card(
             ui,
-            tr("Calculator"),
+            "RustCalc",
             tr("UI assets © Microsoft Corporation."),
             Some(concat!(env!("CARGO_PKG_VERSION"), " · Rust")),
             &mut self.about_open,
@@ -922,11 +922,7 @@ impl App {
         label(
             ui,
             rect(49. + offset, 1., w - 186. - offset, 32.),
-            if offset > 0. && w < 350. {
-                "Calculat..."
-            } else {
-                "Calculator"
-            },
+            "RustCalc",
             font(12.),
             p.ink,
             Align2::LEFT_CENTER,
@@ -936,9 +932,7 @@ impl App {
             Id::new("caption"),
             Sense::click_and_drag(),
         );
-        drag.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, tr("Calculator"))
-        });
+        drag.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "RustCalc"));
         if drag.double_clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
         } else if drag.drag_started() {
@@ -1197,7 +1191,8 @@ pub(crate) fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_decorations(false)
-            .with_title(tr("Calculator"))
+            .with_title("RustCalc")
+            .with_app_id("RustCalc")
             .with_inner_size(size)
             .with_min_inner_size(INIT_SIZE)
             .with_icon(egui::IconData {
@@ -1208,7 +1203,7 @@ pub(crate) fn run() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "Calculator",
+        "RustCalc",
         options,
         Box::new(move |creation| {
             crate::platform::round_corners(creation);
@@ -1243,7 +1238,7 @@ pub(crate) mod desktop_tests {
         frame(&ctx, &mut app, vec![]);
         assert!(!app.converter_font_loaded);
         let glyph_widths = || {
-            ctx.fonts(|fonts| {
+            ctx.fonts_mut(|fonts| {
                 let font = FontId::new(32., FontFamily::Name("Light".into()));
                 ['0', 'M', 'W'].map(|ch| fonts.glyph_width(&font, ch))
             })

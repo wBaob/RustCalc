@@ -2,13 +2,13 @@
 
 use crate::locale::{self, tr};
 use crate::{Palette, font};
-use chrono::{Datelike, Months, NaiveDate};
 use eframe::egui::{self, RichText, Ui, Vec2};
+use jiff::{Span, ZonedDateTime, civil::Date};
 use rustcalc::dates;
 
 pub(super) struct Dates {
-    from: NaiveDate,
-    to: NaiveDate,
+    from: Date,
+    to: Date,
     delta: [u32; 3],
     mode: DateMode,
     subtract: bool,
@@ -22,7 +22,7 @@ enum DateMode {
 
 impl Default for Dates {
     fn default() -> Self {
-        let today = chrono::Local::now().date_naive();
+        let today = ZonedDateTime::now().date();
         Self {
             from: today,
             to: today,
@@ -132,7 +132,7 @@ impl Dates {
                                                             )
                                                             .clicked()
                                                         {
-                                                            ui.close_menu();
+                                                            ui.close();
                                                         }
                                                     }
                                                 });
@@ -156,31 +156,33 @@ impl Dates {
     }
 }
 
-fn calendar(ui: &mut Ui, date: &mut NaiveDate, id: &str) {
+fn calendar(ui: &mut Ui, date: &mut Date, id: &str) {
     ui.push_id(id, |ui| {
         let key = ui.id().with("calendar-month");
         let mut month = ui
-            .data(|d| d.get_temp::<NaiveDate>(key))
-            .unwrap_or_else(|| date.with_day(1).unwrap());
+            .data(|d| d.get_temp::<Date>(key))
+            .unwrap_or_else(|| date.first_of_month());
         ui.menu_button(format!("{}  \u{e787}", locale::short_date(*date)), |ui| {
             ui.horizontal(|ui| {
                 if ui.small_button("<").clicked() {
                     month = month
-                        .checked_sub_months(Months::new(1))
+                        .checked_sub(Span::new().months(1))
+                        .ok()
                         .filter(|d| dates::YEARS.contains(&d.year()))
                         .unwrap_or(month);
                 }
-                ui.label(locale::month_name(month.month0()));
+                ui.label(locale::month_name(month.month() as u32 - 1));
                 let mut year = month.year();
                 if ui
                     .add(egui::DragValue::new(&mut year).range(dates::YEARS))
                     .changed()
                 {
-                    month = month.with_year(year).unwrap_or(month);
+                    month = month.with().year(year).build().unwrap_or(month);
                 }
                 if ui.small_button(">").clicked() {
                     month = month
-                        .checked_add_months(Months::new(1))
+                        .checked_add(Span::new().months(1))
+                        .ok()
                         .filter(|d| dates::YEARS.contains(&d.year()))
                         .unwrap_or(month);
                 }
@@ -197,14 +199,14 @@ fn calendar(ui: &mut Ui, date: &mut NaiveDate, id: &str) {
                     for i in 0..42u32 {
                         if let Some(day) = i
                             .checked_sub(offset)
-                            .and_then(|index| month.with_day(index + 1))
+                            .and_then(|index| month.with().day(index as i8 + 1).build().ok())
                         {
                             if ui
                                 .selectable_label(day == *date, day.day().to_string())
                                 .clicked()
                             {
                                 *date = day;
-                                ui.close_menu();
+                                ui.close();
                             }
                         } else {
                             ui.label("");
@@ -215,9 +217,9 @@ fn calendar(ui: &mut Ui, date: &mut NaiveDate, id: &str) {
                     }
                 });
             if ui.button(tr("Today")).clicked() {
-                *date = chrono::Local::now().date_naive();
-                month = date.with_day(1).unwrap();
-                ui.close_menu();
+                *date = ZonedDateTime::now().date();
+                month = date.first_of_month();
+                ui.close();
             }
             ui.data_mut(|d| d.insert_temp(key, month));
         });
@@ -226,7 +228,7 @@ fn calendar(ui: &mut Ui, date: &mut NaiveDate, id: &str) {
 
 /// The difference as Windows Calculator writes it: the calendar parts, then
 /// the total in days when it is a week or more.
-fn describe_difference(from: NaiveDate, to: NaiveDate) -> String {
+fn describe_difference(from: Date, to: Date) -> String {
     let Some(part) = dates::difference(from, to) else {
         return tr("Same dates").into();
     };
@@ -255,7 +257,7 @@ mod tests {
     #[test]
     fn describes_differences_in_calendar_units_and_days() {
         crate::Language::English.activate();
-        let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let date = |y, m, d| Date::new(y, m, d).unwrap();
         assert_eq!(
             describe_difference(date(2024, 1, 31), date(2024, 2, 29)),
             "1 month\n29 days"

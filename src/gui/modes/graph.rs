@@ -291,7 +291,7 @@ impl Graph {
                             for &op in ops {
                                 if ui.button(op).clicked() {
                                     next = Some(op);
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             }
                         });

@@ -19,13 +19,16 @@ path = "src/gui/main.rs"
 required-features = ["gui"]
 
 [features]
-gui = ["dep:getrandom", "dep:serde_json", "dep:raw-window-handle", "dep:image", "dep:eframe", "dep:serde", "dep:ureq"]
+gui = ["dep:serde_json", "dep:raw-window-handle", "dep:image", "dep:eframe", "dep:serde", "dep:ureq"]
 
 [dependencies]
 astro-float-num = { version = "0.3", default-features = false, features = ["std"] }
 
-[dependencies.chrono]
-version = "0.4"
+[dependencies.jiff]
+version = "1.1"
+default-features = false
+# Windows has no time zone database of its own, so the app bundles one.
+features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"]
 
 [dependencies.serde]
 version = "1"
@@ -39,7 +42,7 @@ features = ["json", "native-tls"]
 optional = true
 
 [dependencies.eframe]
-version = "0.31.1"
+version = "0.33.3"
 optional = true
 default-features = false
 features = ["accesskit", "default_fonts", "glow"]
@@ -57,10 +60,6 @@ optional = true
 [dependencies.serde_json]
 features=["arbitrary_precision"]
 version="1"
-optional=true
-
-[dependencies.getrandom]
-version="0.2"
 optional=true
 
 [dependencies.bigdecimal]
@@ -99,10 +98,22 @@ opt-level = "s"
 [profile.release.package.accesskit_windows]
 opt-level = "s"
 
+[dev-dependencies.criterion]
+version = "0.8"
+default-features = false
+features = ["cargo_bench_support"]
+
+[[bench]]
+name = "engine"
+harness = false
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 # Windows is the supported desktop target. These backends let the GUI build and
 # its headless tests run on Linux, for example in CI.
 [target.'cfg(not(windows))'.dependencies.eframe]
-version = "0.31.1"
+version = "0.33.3"
 optional = true
 default-features = false
 features = ["x11", "wayland"]

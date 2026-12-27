@@ -20,6 +20,10 @@ Versions below correspond to the original commits and package versions in Cargo.
 - Parse each graph expression once instead of on every frame.
 - Keep at most 100 Scientific history entries, as in Standard, and show Scientific history and memory with the display language's decimal separator.
 - Name the window buttons and resize edges for screen readers.
+- Give RustCalc its own icon and window name instead of borrowing Windows Calculator's, and embed the icon and version details in the executables.
+- Update eframe to 0.33, replace the unmaintained `chrono` with `jiff`, and drop the separate `getrandom` dependency.
+- Publish releases from a tag with GitHub Actions, with a ZIP, SHA-256 checksums and Scoop and winget manifests, and check dependencies for security advisories every week.
+- Replace the timing examples with `cargo bench`, and move the measurements out of the README into `docs/benchmarks.md`.
 
 - Share the calculation engines through a `rustcalc` library and replace the unmaintained `meval` parser with one that keeps decimal literals exact.
 - Evaluate command-line expressions with the decimal engine, including Scientific functions and the constants `pi` and `e`.
