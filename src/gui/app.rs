@@ -16,6 +16,8 @@ pub(crate) const ICON_MENU: &str = "\u{e700}";
 pub(crate) const ICON_HISTORY: &str = "\u{e81c}";
 pub(crate) const ICON_COMPACT: &str = "\u{ee49}";
 pub(crate) const INIT_SIZE: Vec2 = Vec2::new(320.0, 500.0);
+/// The widest glyph atlas egui may make. See `raw_input_hook`.
+const FONT_ATLAS_SIDE: usize = 2048;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Page {
@@ -1110,6 +1112,19 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.render(ctx);
+    }
+
+    // egui makes the glyph atlas as wide as the largest texture the graphics
+    // driver accepts, often 16384 pixels, and doubles its height as it fills.
+    // A 2048-pixel atlas holds the same glyphs in a quarter of the memory or
+    // less, both in the app and in the driver's copy of the texture, and still
+    // fills less than a quarter of its height at 300% scale.
+    fn raw_input_hook(&mut self, _: &Context, raw_input: &mut egui::RawInput) {
+        raw_input.max_texture_side = Some(
+            raw_input
+                .max_texture_side
+                .map_or(FONT_ATLAS_SIDE, |side| side.min(FONT_ATLAS_SIDE)),
+        );
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {

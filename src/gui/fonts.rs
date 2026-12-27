@@ -1,4 +1,9 @@
 //! The Segoe faces from Windows and the embedded calculator icon font.
+//!
+//! The Segoe files are mapped from the Windows font folder instead of being
+//! read into memory. egui then reads the glyphs straight from the file pages,
+//! which Windows shares between processes, so the fonts cost no private memory
+//! and no second copy is made when the glyph tables are parsed.
 
 use eframe::egui::{Context, FontData, FontDefinitions, FontFamily};
 use std::sync::Arc;
@@ -12,18 +17,15 @@ pub(crate) fn configure_fonts(ctx: &Context) {
             "assets/calculator-icons.ttf"
         ))),
     );
-    let system_root = std::env::var_os("WINDIR").map(std::path::PathBuf::from);
-    if let Some(root) = system_root {
-        for (filename, label) in [
-            ("segoeui.ttf", "segoe-ui"),
-            ("seguisb.ttf", "segoe-semibold"),
-            ("SegoeIcons.ttf", "segoe-icons"),
-        ] {
-            if let Ok(data) = std::fs::read(root.join("Fonts").join(filename)) {
-                fonts
-                    .font_data
-                    .insert(label.into(), Arc::new(FontData::from_owned(data)));
-            }
+    for (filename, label) in [
+        ("segoeui.ttf", "segoe-ui"),
+        ("seguisb.ttf", "segoe-semibold"),
+        ("SegoeIcons.ttf", "segoe-icons"),
+    ] {
+        if let Some(data) = crate::platform::system_font(filename) {
+            fonts
+                .font_data
+                .insert(label.into(), Arc::new(FontData::from_static(data)));
         }
     }
     let family = |first: &str| {
@@ -59,13 +61,10 @@ pub(crate) fn configure_fonts(ctx: &Context) {
 // The light face is used exclusively by converter amounts.
 pub(crate) fn load_converter_font(ctx: &Context) {
     use eframe::egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
-    let path = std::env::var_os("WINDIR")
-        .map(std::path::PathBuf::from)
-        .map(|root| root.join("Fonts").join("segoeuil.ttf"));
-    if let Some(data) = path.and_then(|path| std::fs::read(path).ok()) {
+    if let Some(data) = crate::platform::system_font("segoeuil.ttf") {
         ctx.add_font(FontInsert::new(
             "segoe-light",
-            FontData::from_owned(data),
+            FontData::from_static(data),
             vec![InsertFontFamily {
                 family: FontFamily::Name("Light".into()),
                 priority: FontPriority::Highest,
