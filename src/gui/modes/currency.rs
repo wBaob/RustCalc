@@ -1,9 +1,10 @@
-//! Exchange rates: the Windows Calculator tables on this PC, or Frankfurter.
+//! Exchange rates: Frankfurter's daily rates, the last ones saved from it,
+//! or the Windows Calculator tables on this PC, in that order.
 
 use bigdecimal::BigDecimal as D;
 use eframe::egui;
 use rustcalc::currency::{self, Rate};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{sync::mpsc, time::Duration};
 
 fn rate_decimal<'de, T: serde::Deserializer<'de>>(des: T) -> Result<D, T::Error> {
@@ -65,7 +66,18 @@ impl CurrencyData {
         self.loading = Some(receiver);
         std::thread::spawn(move || {
             crate::Language::System.activate();
-            let _ = sender.send(windows_rates().map(Ok).unwrap_or_else(fetch_rates));
+            let result = match fetch_rates() {
+                Ok(rows) => {
+                    // A later offline start can still convert with these.
+                    let _ = save_rates(&rows);
+                    Ok(rows)
+                }
+                Err(error) => saved_rates().or_else(windows_rates).ok_or(error),
+            };
+            let _ = sender.send(result.map(|mut rows| {
+                order_rates(&mut rows, local_currency().as_deref());
+                rows
+            }));
             context.request_repaint();
         });
     }
@@ -139,20 +151,8 @@ pub(super) fn windows_rates() -> Option<Vec<Rate>> {
             });
         }
     }
-    rows.sort_by_key(|r| {
-        (
-            match r.quote.as_str() {
-                "USD" => 0,
-                "KZT" => 1,
-                _ => 2,
-            },
-            r.label.clone(),
-        )
-    });
-    if rows.len() < 2 || rows[0].quote != "USD" {
-        return None;
-    }
-    Some(rows)
+    rows.sort_by(|a, b| a.label.cmp(&b.label));
+    (rows.len() >= 2 && rows.iter().any(|r| r.quote == "USD")).then_some(rows)
 }
 pub(super) fn fetch_rates() -> RateResult {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -174,10 +174,6 @@ pub(super) fn fetch_rates() -> RateResult {
     let mut rows: Vec<Rate> = records.into_iter().map(Rate::from).collect();
     rows.retain(|r| r.rate > 0 && !r.quote.eq_ignore_ascii_case("USD"));
     rows.sort_by(|a, b| a.quote.cmp(&b.quote));
-    if let Some(pos) = rows.iter().position(|r| r.quote == "KZT") {
-        let local = rows.remove(pos);
-        rows.insert(0, local);
-    }
     rows.insert(
         0,
         Rate {
@@ -189,4 +185,123 @@ pub(super) fn fetch_rates() -> RateResult {
         },
     );
     Ok(rows)
+}
+
+/// Puts the US dollar first and the currency of the user's region second, so
+/// the converter opens on that pair. With dollars as the local currency,
+/// euros come second.
+pub(super) fn order_rates(rows: &mut [Rate], local: Option<&str>) {
+    let second = local.filter(|code| *code != "USD").unwrap_or("EUR");
+    rows.sort_by_key(|rate| match rate.quote.as_str() {
+        "USD" => 0,
+        code if code == second => 1,
+        _ => 2,
+    });
+}
+
+/// The ISO 4217 code of the currency of the user's region, such as `KZT`.
+#[cfg(windows)]
+pub(super) fn local_currency() -> Option<String> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLocaleInfoEx(locale: *const u16, kind: u32, data: *mut u16, size: i32) -> i32;
+    }
+    const LOCALE_SINTLSYMBOL: u32 = 0x15;
+    let mut buffer = [0u16; 16];
+    // SAFETY: A null locale name means the user's default locale, and the
+    // buffer's length is passed with it.
+    let written = unsafe {
+        GetLocaleInfoEx(
+            std::ptr::null(),
+            LOCALE_SINTLSYMBOL,
+            buffer.as_mut_ptr(),
+            buffer.len() as i32,
+        )
+    };
+    let length = usize::try_from(written).ok()?.checked_sub(1)?;
+    let code = String::from_utf16(&buffer[..length]).ok()?;
+    (code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase())).then_some(code)
+}
+
+#[cfg(not(windows))]
+pub(super) fn local_currency() -> Option<String> {
+    None
+}
+
+/// Rates as the last successful download saved them.
+#[derive(Serialize, Deserialize)]
+struct SavedRate {
+    label: String,
+    symbol: String,
+    quote: String,
+    date: String,
+    rate: String,
+}
+
+fn rates_path() -> Option<std::path::PathBuf> {
+    Some(
+        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+            .join("RustCalc")
+            .join("rates.json"),
+    )
+}
+
+fn save_rates(rows: &[Rate]) -> std::io::Result<()> {
+    let path = rates_path().ok_or(std::io::ErrorKind::NotFound)?;
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let saved: Vec<SavedRate> = rows
+        .iter()
+        .map(|r| SavedRate {
+            label: r.label.clone(),
+            symbol: r.symbol.clone(),
+            quote: r.quote.clone(),
+            date: r.date.clone(),
+            rate: r.rate.to_string(),
+        })
+        .collect();
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, serde_json::to_vec(&saved)?)?;
+    std::fs::rename(temporary, path)
+}
+
+fn saved_rates() -> Option<Vec<Rate>> {
+    let saved: Vec<SavedRate> = serde_json::from_slice(&std::fs::read(rates_path()?).ok()?).ok()?;
+    let rows: Vec<Rate> = saved
+        .into_iter()
+        .filter_map(|r| {
+            let rate = r.rate.parse::<D>().ok().filter(|rate| *rate > 0)?;
+            Some(Rate {
+                label: r.label,
+                symbol: r.symbol,
+                quote: r.quote,
+                date: r.date,
+                rate,
+            })
+        })
+        .collect();
+    (rows.len() >= 2 && rows.iter().any(|r| r.quote == "USD")).then_some(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_currency_follows_the_dollar() {
+        let rate = |quote: &str| Rate {
+            label: String::new(),
+            symbol: String::new(),
+            quote: quote.into(),
+            date: String::new(),
+            rate: D::from(1),
+        };
+        let quotes = |rows: &[Rate]| rows.iter().map(|r| r.quote.clone()).collect::<Vec<_>>();
+        let mut rows = ["AUD", "EUR", "KZT", "USD"].map(rate);
+        order_rates(&mut rows, Some("KZT"));
+        assert_eq!(quotes(&rows), ["USD", "KZT", "AUD", "EUR"]);
+        order_rates(&mut rows, Some("USD"));
+        assert_eq!(quotes(&rows), ["USD", "EUR", "KZT", "AUD"]);
+        order_rates(&mut rows, Some("XXX"));
+        assert_eq!(quotes(&rows)[..2], ["USD", "EUR"]);
+    }
 }

@@ -26,13 +26,13 @@ Run `cargo run --release --features gui --example standard_probe` or replace `st
 | --- | --- | --- |
 | Alt+1 | Standard | `200 + 10 % =` gives `220`. Operations run left to right. |
 | Alt+2 | Scientific | Enter `sin(90)` in DEG mode and press Enter. |
-| Alt+3 | Graphing | Select **ƒₓ**, enter `y=x^2` or `x^2+y^2=4`. Return to the plot with the graph button. Scroll to zoom and drag to pan. |
+| Alt+3 | Graphing | Select **ƒₓ**, enter `y=x^2` or `x^2+y^2=4`. Return to the plot with the graph button. Scroll to zoom toward the pointer and drag to pan. **Key points** in the graph settings marks roots, minima, maxima, the y-intercept and intersections; point at a mark to see its coordinates. |
 | Alt+4 | Programmer | Select HEX, DEC, OCT or BIN. Change word size or toggle bits. |
 | Alt+5 | Date calculation | Compare two dates or add and subtract years, months and days. |
 
-The default window measures 320 × 500 at 100% scale. Click either converter amount to change the direction. The menu also includes 13 converters. Currency reads the Windows Calculator currency tables when available. **Update rates** reloads those local files. To obtain a newer Windows quote, update the original app first. If the tables are missing or unreadable, the app requests rates from [Frankfurter](https://frankfurter.dev/). The conversion amount stays on your PC.
+The default window measures 320 × 500 at 100% scale. Click either converter amount to change the direction. The menu also includes 13 converters. Currency downloads daily rates from [Frankfurter](https://frankfurter.dev/) and keeps a copy for offline use. Without a connection it uses that copy, then the Windows Calculator currency tables. It opens on US dollars and the currency of your Windows region. **Update rates** downloads them again. The conversion amount stays on your PC.
 
-In Standard, Enter evaluates, Esc resets, Delete clears the current entry, Backspace removes a digit and F9 changes the sign. Ctrl+C and Ctrl+V copy and paste numbers. MS stores a value, MR recalls it and MC clears memory. The history icon opens recent calculations. The pin button keeps the calculator above other windows.
+In Standard, Enter evaluates, Esc resets, Delete clears the current entry, Backspace removes a digit and F9 changes the sign. Ctrl+C and Ctrl+V copy and paste numbers. MS stores a value, MR recalls it and MC clears memory. The history icon opens recent calculations. The pin button keeps the calculator above other windows. The theme, window size, Standard and Scientific history and memory, and graph expressions are kept in `%LOCALAPPDATA%\RustCalc\state.json` between runs.
 
 ## Build and test
 

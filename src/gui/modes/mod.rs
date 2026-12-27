@@ -28,6 +28,22 @@ pub struct Modes {
 }
 
 impl Modes {
+    pub(crate) fn save(&self, saved: &mut crate::state::Saved) {
+        self.scientific.save(saved);
+        saved.equations = self
+            .graph
+            .equations()
+            .iter()
+            .filter(|text| !text.is_empty())
+            .cloned()
+            .collect();
+    }
+
+    pub(crate) fn restore(&mut self, saved: &crate::state::Saved) {
+        self.scientific.restore(saved);
+        self.graph.set_equations(&saved.equations);
+    }
+
     pub fn release_graph_samples(&mut self) {
         self.graph.release_samples();
     }

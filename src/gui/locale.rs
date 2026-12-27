@@ -1,5 +1,5 @@
 use chrono::{NaiveDate, Weekday};
-use std::{cell::Cell, path::PathBuf};
+use std::cell::Cell;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
@@ -35,13 +35,6 @@ pub fn russian() -> bool {
     RUSSIAN.get()
 }
 
-pub fn theme_path() -> Option<PathBuf> {
-    Some(
-        PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-            .join("RustExpressionCalculator")
-            .join("theme.txt"),
-    )
-}
 impl Language {
     pub fn activate(self) {
         RUSSIAN.set(match self {
@@ -114,6 +107,10 @@ pub fn tr(text: &str) -> &str {
         "Clear history" => "Очистить журнал",
         "Clear memory" => "Очистить память",
         "Close" => "Закрыть",
+        "Minimize" => "Свернуть",
+        "Maximize" => "Развернуть",
+        "Restore" => "Восстановить",
+        "Resize window" => "Изменить размер окна",
         "Close navigation" => "Закрыть меню навигации",
         "Couldn't update rates" => "Не удалось обновить курсы",
         "Cubic centimeters" => "кубических сантиметров",
@@ -171,6 +168,12 @@ pub fn tr(text: &str) -> &str {
         "Zoom in" => "Увеличить",
         "Zoom out" => "Уменьшить",
         "Grid" => "Сетка",
+        "Key points" => "Ключевые точки",
+        "Root" => "Корень",
+        "Minimum" => "Минимум",
+        "Maximum" => "Максимум",
+        "y-intercept" => "Пересечение с осью y",
+        "Intersection" => "Пересечение",
         "Hectares" => "гектаров",
         "Hectograms" => "гектограмм",
         "Hexadecimal C" => "Шестнадцатеричное C",

@@ -19,6 +19,8 @@ pub(crate) struct Graph {
     second: bool,
     settings: bool,
     copy_pending: bool,
+    key_points: bool,
+    parsed: Vec<Parsed>,
     samples: SampleCache,
 }
 impl Default for Graph {
@@ -35,6 +37,8 @@ impl Default for Graph {
             second: false,
             settings: false,
             copy_pending: false,
+            key_points: false,
+            parsed: Vec::new(),
             samples: SampleCache::default(),
         }
     }
@@ -58,12 +62,15 @@ struct SampleCache {
     viewport: Option<ViewportKey>,
     // At most four cached curves. Other equations are sampled normally.
     entries: [Option<CachedSamples>; 4],
+    // Key points of the equations they were found for, in this viewport.
+    points: Option<(Vec<String>, Vec<KeyPoint>)>,
 }
 
 impl SampleCache {
     fn prepare(&mut self, viewport: ViewportKey) {
         if self.viewport.as_ref() != Some(&viewport) {
             self.entries = Default::default();
+            self.points = None;
             self.viewport = Some(viewport);
         }
     }
@@ -91,6 +98,23 @@ impl SampleCache {
 }
 
 impl Graph {
+    pub(crate) fn equations(&self) -> &[String] {
+        &self.equations
+    }
+
+    pub(crate) fn set_equations(&mut self, equations: &[String]) {
+        self.equations = equations
+            .iter()
+            .filter(|text| !text.is_empty())
+            .take(8)
+            .map(|text| text.chars().take(512).collect())
+            .collect();
+        if self.equations.is_empty() {
+            self.equations.push(String::new());
+        }
+        self.active = 0;
+    }
+
     pub(crate) fn release_samples(&mut self) {
         self.samples = SampleCache::default();
     }
@@ -121,10 +145,17 @@ impl Graph {
             }
         }
         if !self.editing {
-            let mut paper = Palette::new(false);
-            paper.layered = Color32::WHITE;
-            paper.border = Color32::from_gray(227);
-            paper.muted = Color32::BLACK;
+            let dark = palette.ink == Color32::WHITE;
+            let mut paper = Palette::new(dark);
+            if dark {
+                paper.layered = Color32::from_gray(28);
+                paper.border = Color32::from_gray(58);
+                paper.muted = Color32::from_gray(200);
+            } else {
+                paper.layered = Color32::WHITE;
+                paper.border = Color32::from_gray(227);
+                paper.muted = Color32::BLACK;
+            }
             self.plot(ui, bounds, paper);
             if self.copy_pending {
                 if let Some(img) = ui.input(|i| {
@@ -208,6 +239,7 @@ impl Graph {
                         }
                         ui.checkbox(&mut self.grid, tr("Grid"));
                         ui.checkbox(&mut self.trace, tr("Trace"));
+                        ui.checkbox(&mut self.key_points, tr("Key points"));
                     });
             }
             return;
@@ -391,13 +423,7 @@ impl Graph {
                                 remove = Some(i);
                             }
                         });
-                        let problem = if equation.trim().is_empty() {
-                            None
-                        } else if !valid(equation, self.angle) {
-                            Some("Invalid expression")
-                        } else {
-                            constant_error(equation, self.angle)
-                        };
+                        let problem = parsed(&mut self.parsed, i, equation, self.angle).problem;
                         if let Some(problem) = problem {
                             ui.label(
                                 RichText::new(tr(problem))
@@ -427,10 +453,19 @@ impl Graph {
 
     fn plot(&mut self, ui: &Ui, bounds: Rect, palette: Palette) {
         let response = ui.interact(bounds, ui.id().with("plot"), Sense::click_and_drag());
+        let pointer = ui.input(|i| i.pointer.hover_pos());
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            self.half_width =
-                (self.half_width * (-f64::from(scroll) * 0.006).exp()).clamp(0.001, 1.0e7);
+            if scroll != 0.0 {
+                // Keep the point under the cursor in place while zooming.
+                let anchor = pointer.unwrap_or(bounds.center()) - bounds.center();
+                let before = self.half_width;
+                self.half_width =
+                    (self.half_width * (-f64::from(scroll) * 0.006).exp()).clamp(0.001, 1.0e7);
+                let shift = (before - self.half_width) * 2.0;
+                self.center[0] += shift * f64::from(anchor.x) / f64::from(bounds.width());
+                self.center[1] -= shift * f64::from(anchor.y) / f64::from(bounds.height());
+            }
         }
         let half_height = self.half_width;
         let scale_y = f64::from(bounds.height()) / (2. * half_height);
@@ -442,10 +477,11 @@ impl Graph {
         }
         let painter = ui.painter().with_clip_rect(bounds);
         painter.rect_filled(bounds, 3.0, palette.layered);
+        let center = self.center;
         let point = |x: f64, y: f64| {
             Pos2::new(
-                bounds.center().x + ((x - self.center[0]) * scale) as f32,
-                bounds.center().y - ((y - self.center[1]) * scale_y) as f32,
+                bounds.center().x + ((x - center[0]) * scale) as f32,
+                bounds.center().y - ((y - center[1]) * scale_y) as f32,
             )
         };
         let step = 10.0_f64.powf((self.half_width / 4.0).log10().floor());
@@ -460,13 +496,14 @@ impl Graph {
         let xmax = self.center[0] + self.half_width;
         let ymin = self.center[1] - half_height;
         let ymax = self.center[1] + half_height;
-        if self.grid {
-            for i in 0..40 {
-                let x = (xmin / step).ceil() * step + f64::from(i) * step;
-                if x > xmax {
-                    break;
-                }
-                let p = point(x, 0.0);
+        let label = |value: f64| crate::localized(&format_value(value));
+        for i in 0..40 {
+            let x = (xmin / step).ceil() * step + f64::from(i) * step;
+            if x > xmax {
+                break;
+            }
+            let p = point(x, 0.0);
+            if self.grid {
                 painter.line_segment(
                     [
                         Pos2::new(p.x, bounds.top()),
@@ -474,25 +511,27 @@ impl Graph {
                     ],
                     Stroke::new(1.0_f32, palette.border),
                 );
-                if self.trace && x.abs() > step * 0.01 {
-                    painter.text(
-                        Pos2::new(
-                            p.x + 2.0,
-                            p.y.clamp(bounds.top() + 2.0, bounds.bottom() - 13.0) + 2.0,
-                        ),
-                        Align2::LEFT_TOP,
-                        format_value(x),
-                        font(9.0),
-                        palette.secondary,
-                    );
-                }
             }
-            for i in 0..40 {
-                let y = (ymin / step).ceil() * step + f64::from(i) * step;
-                if y > ymax {
-                    break;
-                }
-                let p = point(0.0, y);
+            if x.abs() > step * 0.01 {
+                painter.text(
+                    Pos2::new(
+                        p.x + 2.0,
+                        p.y.clamp(bounds.top() + 2.0, bounds.bottom() - 13.0) + 2.0,
+                    ),
+                    Align2::LEFT_TOP,
+                    label(x),
+                    font(9.0),
+                    palette.secondary,
+                );
+            }
+        }
+        for i in 0..40 {
+            let y = (ymin / step).ceil() * step + f64::from(i) * step;
+            if y > ymax {
+                break;
+            }
+            let p = point(0.0, y);
+            if self.grid {
                 painter.line_segment(
                     [
                         Pos2::new(bounds.left(), p.y),
@@ -500,18 +539,18 @@ impl Graph {
                     ],
                     Stroke::new(1.0_f32, palette.border),
                 );
-                if self.trace && y.abs() > step * 0.01 {
-                    painter.text(
-                        Pos2::new(
-                            p.x.clamp(bounds.left(), bounds.right() - 30.0) + 2.0,
-                            p.y + 2.0,
-                        ),
-                        Align2::LEFT_TOP,
-                        format_value(y),
-                        font(9.0),
-                        palette.secondary,
-                    );
-                }
+            }
+            if y.abs() > step * 0.01 {
+                painter.text(
+                    Pos2::new(
+                        p.x.clamp(bounds.left(), bounds.right() - 30.0) + 2.0,
+                        p.y + 2.0,
+                    ),
+                    Align2::LEFT_TOP,
+                    label(y),
+                    font(9.0),
+                    palette.secondary,
+                );
             }
         }
         let origin = point(0.0, 0.0);
@@ -534,22 +573,21 @@ impl Graph {
             (Pos2::new(bounds.right() - 8., origin.y + 12.), "x"),
             (Pos2::new(origin.x - 12., bounds.top() + 8.), "y"),
         ] {
-            painter.text(p, Align2::CENTER_CENTER, t, font(12.), Color32::BLACK);
+            painter.text(p, Align2::CENTER_CENTER, t, font(12.), palette.ink);
         }
         for d in [-1., 1.] {
             let p = Pos2::new(bounds.right() - 2., origin.y);
             painter.line_segment(
                 [p, p + Vec2::new(-6., 6. * d)],
-                Stroke::new(1_f32, Color32::BLACK),
+                Stroke::new(1_f32, palette.ink),
             );
             let p = Pos2::new(origin.x, bounds.top() + 2.);
             painter.line_segment(
                 [p, p + Vec2::new(6. * d, 6.)],
-                Stroke::new(1_f32, Color32::BLACK),
+                Stroke::new(1_f32, palette.ink),
             );
         }
         let samples = bounds.width().clamp(180.0, 900.0) as usize;
-        let pointer = ui.input(|i| i.pointer.hover_pos());
         self.samples.prepare(ViewportKey {
             bounds,
             center: self.center,
@@ -560,30 +598,34 @@ impl Graph {
         for entry in self.samples.entries.iter_mut().skip(self.equations.len()) {
             *entry = None;
         }
+        self.parsed.truncate(self.equations.len());
+        let angle = self.angle;
+        let sample_x = |count: usize| xmin + (xmax - xmin) * count as f64 / samples as f64;
         for (i, text) in self.equations.iter().enumerate() {
-            if let Some((eval, relation)) = graph_relation(text, self.angle) {
-                let to_world = |screen: Pos2| {
-                    (
-                        self.center[0] + f64::from(screen.x - bounds.center().x) / scale,
-                        self.center[1] - f64::from(screen.y - bounds.center().y) / scale_y,
-                    )
-                };
-                let values = self.samples.values(i, text, || {
-                    relation_samples(bounds, |screen| {
-                        let (x, y) = to_world(screen);
-                        eval(x, y)
-                    })
-                });
-                draw_relation(&painter, bounds, color(i), relation, &values);
-                continue;
-            }
-            let Some((expression, vertical)) = graph_expression(text) else {
-                continue;
+            let shape = &parsed(&mut self.parsed, i, text, angle).shape;
+            let (curve, vertical) = match shape {
+                Shape::Empty | Shape::Invalid => continue,
+                Shape::Region(curve, relation) => {
+                    let to_world = |screen: Pos2| {
+                        (
+                            center[0] + f64::from(screen.x - bounds.center().x) / scale,
+                            center[1] - f64::from(screen.y - bounds.center().y) / scale_y,
+                        )
+                    };
+                    let values = self.samples.values(i, text, || {
+                        relation_samples(bounds, |screen| {
+                            let (x, y) = to_world(screen);
+                            curve.at(angle, Some(x), Some(y)).unwrap_or(f64::NAN)
+                        })
+                    });
+                    draw_relation(&painter, bounds, color(i), *relation, &values);
+                    continue;
+                }
+                Shape::Line(curve, vertical) => (curve, *vertical),
             };
-            let angle = self.angle;
             let stroke = Stroke::new(2.0_f32, color(i));
             if vertical {
-                if let Some(x) = expression.at(angle, None, None) {
+                if let Some(x) = curve.at(angle, None, None) {
                     let px = point(x, 0.0).x;
                     if px.is_finite() {
                         painter.line_segment(
@@ -594,8 +636,7 @@ impl Graph {
                 }
                 continue;
             }
-            let eval = |x| expression.at(angle, Some(x), None).unwrap_or(f64::NAN);
-            let sample_x = |count| xmin + (xmax - xmin) * count as f64 / samples as f64;
+            let eval = |x| curve.y(angle, x);
             let values = self.samples.values(i, text, || {
                 (0..=samples).map(|count| eval(sample_x(count))).collect()
             });
@@ -625,35 +666,374 @@ impl Graph {
                     painter.text(
                         trace + Vec2::new(6.0, -6.0),
                         Align2::LEFT_BOTTOM,
-                        format!("({x:.3}, {y:.3})"),
+                        coordinates(x, y),
                         font(11.0),
                         palette.ink,
                     );
                 }
             }
         }
+        if !self.key_points {
+            return;
+        }
+        let lines: Vec<(usize, &Curve)> = self
+            .parsed
+            .iter()
+            .enumerate()
+            .filter_map(|(i, parsed)| match &parsed.shape {
+                Shape::Line(curve, false) => Some((i, curve)),
+                _ => None,
+            })
+            .collect();
+        let texts: Vec<String> = lines
+            .iter()
+            .map(|&(i, _)| self.equations[i].clone())
+            .collect();
+        if self
+            .samples
+            .points
+            .as_ref()
+            .is_none_or(|(equations, _)| *equations != texts)
+        {
+            let curves: Vec<(usize, &Curve, Cow<'_, [f64]>)> = lines
+                .iter()
+                .map(|&(i, curve)| {
+                    let values = match self.samples.entries.get(i) {
+                        Some(Some(cached)) => Cow::Borrowed(cached.values.as_slice()),
+                        _ => Cow::Owned(
+                            (0..=samples)
+                                .map(|count| curve.y(angle, sample_x(count)))
+                                .collect(),
+                        ),
+                    };
+                    (i, curve, values)
+                })
+                .collect();
+            let found = find_key_points(&curves, angle, [xmin, xmax], half_height);
+            self.samples.points = Some((texts, found));
+        }
+        let Some((_, found)) = &self.samples.points else {
+            return;
+        };
+        let mut hovered = None;
+        for key in found {
+            let p = point(key.x, key.y);
+            if !bounds.shrink(2.0).contains(p) {
+                continue;
+            }
+            painter.circle(
+                p,
+                4.0,
+                palette.layered,
+                Stroke::new(2.0_f32, color(key.curve)),
+            );
+            if pointer.is_some_and(|pointer| pointer.distance(p) < 9.0) {
+                hovered = Some((p, key));
+            }
+        }
+        if let Some((p, key)) = hovered {
+            let text = format!("{}  {}", tr(key.kind.name()), coordinates(key.x, key.y));
+            let galley = painter.layout_no_wrap(text, font(11.0), palette.ink);
+            let left = p.x + 8.0 + galley.size().x + 8.0 < bounds.right();
+            let anchor = if left {
+                p + Vec2::new(8.0, -8.0 - galley.size().y)
+            } else {
+                p + Vec2::new(-8.0 - galley.size().x, -8.0 - galley.size().y)
+            };
+            let frame = Rect::from_min_size(anchor, galley.size()).expand(3.0);
+            painter.rect_filled(frame, 3.0, palette.layered);
+            painter.rect_stroke(
+                frame,
+                3.0,
+                Stroke::new(1.0_f32, palette.border),
+                egui::StrokeKind::Outside,
+            );
+            painter.galley(anchor, galley, palette.ink);
+        }
     }
 }
 
-fn valid(input: &str, angle: Angle) -> bool {
-    if graph_relation(input, angle).is_some() {
-        return true;
-    }
-    let Some((expression, vertical)) = graph_expression(input) else {
-        return false;
+/// A point as the display language writes one, such as `(1.5, 2)` or
+/// `(1,5; 2)`.
+fn coordinates(x: f64, y: f64) -> String {
+    let number = |value: f64| {
+        let text = format!("{value:.3}");
+        let text = text.trim_end_matches('0').trim_end_matches('.');
+        crate::localized(if text == "-0" { "0" } else { text })
     };
-    expression.supports(!vertical, false)
+    let separator = if crate::russian() { "; " } else { ", " };
+    format!("({}{separator}{})", number(x), number(y))
+}
+
+/// An equation parsed once, then reused until its text, the angle unit or
+/// the language changes.
+struct Parsed {
+    text: String,
+    angle: Angle,
+    russian: bool,
+    shape: Shape,
+    problem: Option<&'static str>,
+}
+
+enum Shape {
+    Empty,
+    Invalid,
+    /// An equation or inequality in both `x` and `y`.
+    Region(Curve, Relation),
+    /// `y = f(x)`, or a vertical line `x = c` when the flag is set.
+    Line(Curve, bool),
+}
+
+impl Parsed {
+    fn new(text: &str, angle: Angle) -> Self {
+        let (shape, problem) = if text.trim().is_empty() {
+            (Shape::Empty, None)
+        } else if let Some((curve, relation)) = graph_relation(text) {
+            (Shape::Region(curve, relation), None)
+        } else {
+            match graph_expression(text) {
+                Some((curve, vertical)) if curve.supports(!vertical, false) => {
+                    let problem = constant_error(&curve, angle);
+                    (Shape::Line(curve, vertical), problem)
+                }
+                _ => (Shape::Invalid, Some("Invalid expression")),
+            }
+        };
+        Self {
+            text: text.to_owned(),
+            angle,
+            russian: crate::russian(),
+            shape,
+            problem,
+        }
+    }
+}
+
+/// The parsed form of equation `index`, parsing it again only when it
+/// changed.
+fn parsed<'a>(cache: &'a mut Vec<Parsed>, index: usize, text: &str, angle: Angle) -> &'a Parsed {
+    while cache.len() <= index {
+        cache.push(Parsed::new("", angle));
+    }
+    let entry = &mut cache[index];
+    if entry.text != text || entry.angle != angle || entry.russian != crate::russian() {
+        *entry = Parsed::new(text, angle);
+    }
+    entry
 }
 
 /// Why an expression without `x` or `y`, such as `y=1/0`, draws nothing.
-fn constant_error(input: &str, angle: Angle) -> Option<&'static str> {
-    let (curve, _) = graph_expression(input)?;
+fn constant_error(curve: &Curve, angle: Angle) -> Option<&'static str> {
     if !curve.supports(false, false) {
         return None;
     }
     precise::evaluate(&curve.expr, angle, None, None, &mut Vec::new())
         .err()
         .map(super::error_message)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PointKind {
+    Root,
+    Minimum,
+    Maximum,
+    Intercept,
+    Intersection,
+}
+
+impl PointKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Root => "Root",
+            Self::Minimum => "Minimum",
+            Self::Maximum => "Maximum",
+            Self::Intercept => "y-intercept",
+            Self::Intersection => "Intersection",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct KeyPoint {
+    x: f64,
+    y: f64,
+    kind: PointKind,
+    /// The equation whose color marks the point.
+    curve: usize,
+}
+
+/// More crossings than this on one curve, as with `sin(100x)`, would only
+/// cover it with marks.
+const MAX_POINTS_PER_CURVE: usize = 24;
+
+/// Roots, extrema, the y-intercept and intersections of `y = f(x)` curves,
+/// found from their samples over `[xmin, xmax]` and refined with a few more
+/// evaluations.
+fn find_key_points(
+    curves: &[(usize, &Curve, Cow<'_, [f64]>)],
+    angle: Angle,
+    [xmin, xmax]: [f64; 2],
+    half_height: f64,
+) -> Vec<KeyPoint> {
+    let mut points = Vec::new();
+    for (index, curve, values) in curves {
+        let f = |x| curve.y(angle, x);
+        let mut found = Vec::new();
+        for (x, kind) in crossings(values, [xmin, xmax], half_height, &f)
+            .into_iter()
+            .map(|x| (x, PointKind::Root))
+            .chain(extrema(values, [xmin, xmax], half_height, &f))
+        {
+            found.push(KeyPoint {
+                x,
+                y: if kind == PointKind::Root { 0.0 } else { f(x) },
+                kind,
+                curve: *index,
+            });
+        }
+        if found.len() > MAX_POINTS_PER_CURVE {
+            continue;
+        }
+        if xmin < 0.0 && xmax > 0.0 {
+            let y = f(0.0);
+            if y.is_finite() && !found.iter().any(|p| p.x == 0.0 && p.y == y) {
+                found.push(KeyPoint {
+                    x: 0.0,
+                    y,
+                    kind: PointKind::Intercept,
+                    curve: *index,
+                });
+            }
+        }
+        points.extend(found);
+    }
+    for (a, (first, curve_a, values_a)) in curves.iter().enumerate() {
+        for (_, curve_b, values_b) in &curves[a + 1..] {
+            let difference: Vec<f64> = values_a
+                .iter()
+                .zip(values_b.iter())
+                .map(|(a, b)| a - b)
+                .collect();
+            let f = |x| curve_a.y(angle, x) - curve_b.y(angle, x);
+            let found = crossings(&difference, [xmin, xmax], half_height, &f);
+            if found.len() > MAX_POINTS_PER_CURVE {
+                continue;
+            }
+            points.extend(found.into_iter().filter_map(|x| {
+                let y = curve_a.y(angle, x);
+                y.is_finite().then_some(KeyPoint {
+                    x,
+                    y,
+                    kind: PointKind::Intersection,
+                    curve: *first,
+                })
+            }));
+        }
+    }
+    points
+}
+
+/// Where the sampled function changes sign, refined to the crossing. Sign
+/// changes across a pole, as in `1/x`, are left out.
+fn crossings(
+    values: &[f64],
+    [xmin, xmax]: [f64; 2],
+    half_height: f64,
+    f: &impl Fn(f64) -> f64,
+) -> Vec<f64> {
+    let step = (xmax - xmin) / (values.len().max(2) - 1) as f64;
+    let at = |k: usize| xmin + step * k as f64;
+    let tolerance = half_height * 1e-6;
+    // The plot breaks the line at a jump this large, as at a pole.
+    let jump = half_height * 1.4;
+    let mut roots = Vec::new();
+    for (k, pair) in values.windows(2).enumerate() {
+        let [a, b] = [pair[0], pair[1]];
+        if a == 0.0 {
+            // A sample that is exactly zero, such as x = 0 for x².
+            let before = k.checked_sub(1).map(|j| values[j]);
+            if before.is_none_or(|before| before != 0.0) && b != 0.0 {
+                roots.push(at(k));
+            }
+            continue;
+        }
+        if !(a.is_finite() && b.is_finite())
+            || b == 0.0
+            || (a < 0.0) == (b < 0.0)
+            || (a - b).abs() > jump
+        {
+            continue;
+        }
+        // The Illinois variant of regula falsi.
+        let (mut x0, mut x1, mut y0, mut y1) = (at(k), at(k + 1), a, b);
+        let mut x = x0;
+        let mut side = 0;
+        for _ in 0..30 {
+            x = (x0 * y1 - x1 * y0) / (y1 - y0);
+            let y = f(x);
+            if !y.is_finite() || y == 0.0 || (x1 - x0).abs() < step * 1e-12 {
+                break;
+            }
+            if (y < 0.0) == (y1 < 0.0) {
+                x1 = x;
+                y1 = y;
+                if side == -1 {
+                    y0 /= 2.0;
+                }
+                side = -1;
+            } else {
+                x0 = x;
+                y0 = y;
+                if side == 1 {
+                    y1 /= 2.0;
+                }
+                side = 1;
+            }
+        }
+        if f(x).abs() <= tolerance {
+            roots.push(x);
+        }
+    }
+    roots
+}
+
+/// Strict local minima and maxima of the samples, placed at the top of the
+/// parabola through each three neighbouring samples. Like the plot, it
+/// treats a jump of more than 0.7 of the view's height as a break, so poles
+/// such as the one in 1/x² are left out.
+fn extrema(
+    values: &[f64],
+    [xmin, xmax]: [f64; 2],
+    half_height: f64,
+    f: &impl Fn(f64) -> f64,
+) -> Vec<(f64, PointKind)> {
+    let step = (xmax - xmin) / (values.len().max(2) - 1) as f64;
+    let mut found = Vec::new();
+    for (k, triple) in values.windows(3).enumerate() {
+        let [a, b, c] = [triple[0], triple[1], triple[2]];
+        let jump = half_height * 1.4;
+        if !(a.is_finite() && b.is_finite() && c.is_finite())
+            || (b - a).abs() > jump
+            || (c - b).abs() > jump
+        {
+            continue;
+        }
+        let kind = if b > a && b > c {
+            PointKind::Maximum
+        } else if b < a && b < c {
+            PointKind::Minimum
+        } else {
+            continue;
+        };
+        let bend = a - 2.0 * b + c;
+        let x = xmin + step * (k + 1) as f64 + step * (a - c) / (2.0 * bend);
+        let y = f(x);
+        let rise = (b - a).abs() + (c - b).abs();
+        if y.is_finite() && (y - b).abs() <= rise.max(half_height * 1e-9) {
+            found.push((x, kind));
+        }
+    }
+    found
 }
 
 // Only raster coordinates cross the floating-point boundary. Keep literals
@@ -676,6 +1056,10 @@ impl Curve {
         self.expr
             .variables()
             .all(|v| matches!(v, "pi" | "e") || (x && v == "x") || (y && v == "y"))
+    }
+    /// `f(x)` for a `y = f(x)` curve, or NaN where it is undefined.
+    fn y(&self, angle: Angle, x: f64) -> f64 {
+        self.at(angle, Some(x), None).unwrap_or(f64::NAN)
     }
     fn at(&self, angle: Angle, x: Option<f64>, y: Option<f64>) -> Option<f64> {
         let decimal = |v: f64| v.to_string().parse::<D>().ok();
@@ -809,10 +1193,7 @@ fn normalize_graph(input: &str) -> String {
     result
 }
 
-fn graph_relation(
-    input: &str,
-    angle: Angle,
-) -> Option<(impl Fn(f64, f64) -> f64 + use<>, Relation)> {
+fn graph_relation(input: &str) -> Option<(Curve, Relation)> {
     let text = normalize_graph(input);
     for (operator, relation) in [
         ("<=", Relation::Less),
@@ -835,10 +1216,7 @@ fn graph_relation(
         if !curve.supports(true, true) {
             return None;
         }
-        return Some((
-            move |x, y| curve.at(angle, Some(x), Some(y)).unwrap_or(f64::NAN),
-            relation,
-        ));
+        return Some((curve, relation));
     }
     None
 }
@@ -1013,30 +1391,96 @@ mod tests {
             assert!((value - y).abs() < 1e-12, "{text}");
         }
         assert_eq!(
-            constant_error("y=1/0", Angle::Radians),
+            Parsed::new("y=1/0", Angle::Radians).problem,
             Some("Cannot divide by zero")
         );
         assert_eq!(
-            constant_error("y=10^1000000", Angle::Radians),
+            Parsed::new("y=10^1000000", Angle::Radians).problem,
             Some("Overflow")
         );
         assert_eq!(
-            constant_error("y=sqrt(-1)", Angle::Radians),
+            Parsed::new("y=sqrt(-1)", Angle::Radians).problem,
             Some("Invalid input")
         );
-        assert_eq!(constant_error("y=x/0", Angle::Radians), None);
-        assert_eq!(constant_error("y=2", Angle::Radians), None);
+        assert_eq!(Parsed::new("y=x/0", Angle::Radians).problem, None);
+        assert_eq!(Parsed::new("y=2", Angle::Radians).problem, None);
         let (expression, vertical) = graph_expression("y=x²-3").unwrap();
         assert!(!vertical);
         assert_eq!(expression.at(Angle::Radians, Some(2.), None).unwrap(), 1.0);
         let (expression, vertical) = graph_expression("x=3").unwrap();
         assert!(vertical);
         assert_eq!(expression.at(Angle::Radians, None, None).unwrap(), 3.0);
-        let (circle, relation) = graph_relation("x²+y²=4", Angle::Radians).unwrap();
+        let (circle, relation) = graph_relation("x²+y²=4").unwrap();
         assert!(matches!(relation, Relation::Equal));
-        assert_eq!(circle(2.0, 0.0), 0.0);
-        let (plane, relation) = graph_relation("y ≤ 2x", Angle::Radians).unwrap();
+        assert_eq!(circle.at(Angle::Radians, Some(2.0), Some(0.0)), Some(0.0));
+        let (plane, relation) = graph_relation("y ≤ 2x").unwrap();
         assert!(matches!(relation, Relation::Less));
-        assert_eq!(plane(3.0, 4.0), -2.0);
+        assert_eq!(plane.at(Angle::Radians, Some(3.0), Some(4.0)), Some(-2.0));
+        assert!(matches!(
+            Parsed::new("y=x+z", Angle::Radians).shape,
+            Shape::Invalid
+        ));
+        assert!(matches!(
+            Parsed::new(" ", Angle::Radians).shape,
+            Shape::Empty
+        ));
+    }
+
+    #[test]
+    fn finds_roots_extrema_and_intersections() {
+        let key = |texts: &[&str], range: [f64; 2]| {
+            let curves: Vec<Curve> = texts
+                .iter()
+                .map(|text| graph_expression(text).unwrap().0)
+                .collect();
+            let samples = 400;
+            let lists: Vec<(usize, &Curve, Cow<'_, [f64]>)> = curves
+                .iter()
+                .enumerate()
+                .map(|(i, curve)| {
+                    let values = (0..=samples)
+                        .map(|k| {
+                            let x = range[0] + (range[1] - range[0]) * k as f64 / samples as f64;
+                            curve.y(Angle::Radians, x)
+                        })
+                        .collect();
+                    (i, curve, Cow::Owned(values))
+                })
+                .collect();
+            find_key_points(&lists, Angle::Radians, range, 10.0)
+        };
+        let near = |points: &[KeyPoint], kind, x: f64, y: f64| {
+            points
+                .iter()
+                .any(|p| p.kind == kind && (p.x - x).abs() < 1e-6 && (p.y - y).abs() < 1e-6)
+        };
+        let points = key(&["y=x^2-2"], [-3.3, 3.1]);
+        assert!(
+            near(&points, PointKind::Root, -2f64.sqrt(), 0.0),
+            "{points:?}"
+        );
+        assert!(near(&points, PointKind::Root, 2f64.sqrt(), 0.0));
+        assert!(near(&points, PointKind::Minimum, 0.0, -2.0));
+        assert!(
+            near(&points, PointKind::Intercept, 0.0, -2.0)
+                || near(&points, PointKind::Minimum, 0.0, -2.0)
+        );
+        let points = key(&["y=sin(x)"], [-1.0, 4.0]);
+        assert!(near(&points, PointKind::Root, 0.0, 0.0));
+        assert!(near(&points, PointKind::Root, std::f64::consts::PI, 0.0));
+        assert!(points.iter().any(|p| p.kind == PointKind::Maximum
+            && (p.x - std::f64::consts::FRAC_PI_2).abs() < 1e-4
+            && (p.y - 1.0).abs() < 1e-8));
+        // No root or peak at the pole of 1/x or 1/x².
+        let points = key(&["y=1/x", "y=1/x^2"], [-2.05, 2.0]);
+        assert!(
+            points.iter().all(|p| p.kind == PointKind::Intersection),
+            "{points:?}"
+        );
+        assert!(near(&points, PointKind::Intersection, 1.0, 1.0));
+        let points = key(&["y=x", "y=2-x"], [-5.0, 5.0]);
+        assert!(near(&points, PointKind::Intersection, 1.0, 1.0));
+        assert!(key(&["y=sin(100x)"], [-10.0, 10.0]).len() <= 1);
+        assert_eq!(coordinates(1.5, -0.0001), "(1.5, 0)");
     }
 }

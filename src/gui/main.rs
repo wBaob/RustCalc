@@ -5,6 +5,7 @@ mod fonts;
 mod locale;
 mod modes;
 mod platform;
+mod state;
 mod widgets;
 
 use app::Page;

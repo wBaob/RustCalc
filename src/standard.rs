@@ -4,6 +4,9 @@ use crate::CalcError;
 use crate::format::standard as format_number;
 use bigdecimal::{BigDecimal as D, Zero};
 
+/// How many calculations a history keeps before dropping the oldest.
+pub const HISTORY_LIMIT: usize = 100;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operator {
     Add,
@@ -127,6 +130,13 @@ impl Calculator {
             .clone()
             .into_iter()
             .chain(self.saved_memory.iter().cloned())
+    }
+
+    /// Puts back memory items in the order `memory_items` lists them.
+    pub fn restore_memory(&mut self, items: impl IntoIterator<Item = D>) {
+        let mut items = items.into_iter();
+        self.memory = items.next();
+        self.saved_memory = items.collect();
     }
 
     pub fn recall_memory(&mut self, index: usize) {
@@ -320,7 +330,7 @@ impl Calculator {
                     expression: self.equation.clone(),
                     result,
                 });
-                if self.history.len() > 100 {
+                if self.history.len() > HISTORY_LIMIT {
                     self.history.remove(0);
                 }
             }

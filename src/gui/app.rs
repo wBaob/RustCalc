@@ -2,7 +2,7 @@
 //! panels, and Settings. Other pages draw themselves in `modes`.
 
 use crate::fonts::load_converter_font;
-use crate::locale::{self, Language, decimal, russian, tr};
+use crate::locale::{Language, decimal, russian, tr};
 use crate::modes::{Converter, Modes};
 use crate::platform::app_icon;
 use crate::widgets::*;
@@ -74,9 +74,70 @@ pub(crate) struct App {
     normal_size: Option<Vec2>,
     theme: Theme,
     applied_theme: Option<bool>,
+    /// The window's size when it was last neither pinned nor maximized.
+    window: Option<Vec2>,
 }
 
 impl App {
+    /// The app as `state` saved it.
+    fn restored(saved: &crate::state::Saved) -> Self {
+        let mut app = Self {
+            theme: match saved.theme.trim() {
+                "dark" => Theme::Dark,
+                "light" => Theme::Light,
+                _ => Theme::System,
+            },
+            ..Default::default()
+        };
+        let number = |text: &String| text.parse::<bigdecimal::BigDecimal>().ok();
+        app.standard.history = saved
+            .standard_history
+            .iter()
+            .filter_map(|(expression, result)| {
+                Some(rustcalc::standard::HistoryItem {
+                    expression: expression.clone(),
+                    result: number(result)?,
+                })
+            })
+            .collect();
+        let excess = app
+            .standard
+            .history
+            .len()
+            .saturating_sub(rustcalc::standard::HISTORY_LIMIT);
+        app.standard.history.drain(..excess);
+        app.standard
+            .restore_memory(saved.standard_memory.iter().filter_map(number));
+        app.modes.restore(saved);
+        app
+    }
+
+    fn saved(&self) -> crate::state::Saved {
+        let mut saved = crate::state::Saved {
+            theme: match self.theme {
+                Theme::Light => "light",
+                Theme::Dark => "dark",
+                Theme::System => "system",
+            }
+            .into(),
+            window: self.window.map(|size| [size.x, size.y]),
+            standard_history: self
+                .standard
+                .history
+                .iter()
+                .map(|item| (item.expression.clone(), item.result.to_string()))
+                .collect(),
+            standard_memory: self
+                .standard
+                .memory_items()
+                .map(|v| v.to_string())
+                .collect(),
+            ..Default::default()
+        };
+        self.modes.save(&mut saved);
+        saved
+    }
+
     fn theme_is_dark(&self, ctx: &Context) -> bool {
         match self.theme {
             Theme::Dark => true,
@@ -772,20 +833,7 @@ impl App {
             ui.radio_value(&mut self.theme, Theme::System, tr("Use system setting"));
         }
         if old_theme != self.theme {
-            self.theme_error = locale::theme_path().is_none_or(|path| {
-                std::fs::create_dir_all(path.parent().unwrap())
-                    .and_then(|_| {
-                        std::fs::write(
-                            path,
-                            match self.theme {
-                                Theme::Light => "light",
-                                Theme::Dark => "dark",
-                                Theme::System => "system",
-                            },
-                        )
-                    })
-                    .is_err()
-            });
+            self.theme_error = crate::state::store(&self.saved()).is_err();
         }
         if self.theme_error {
             ui.label(tr("Could not save the theme"));
@@ -888,24 +936,29 @@ impl App {
             Id::new("caption"),
             Sense::click_and_drag(),
         );
+        drag.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, tr("Calculator"))
+        });
         if drag.double_clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
         } else if drag.drag_started() {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
-        for (i, (symbol, cmd)) in [
-            ("\u{e921}", ViewportCommand::Minimized(true)),
-            (
-                if maximized { "\u{e923}" } else { "\u{e922}" },
-                ViewportCommand::Maximized(!maximized),
-            ),
-            ("\u{e8bb}", ViewportCommand::Close),
+        for (i, (symbol, name, cmd)) in [
+            ("\u{e921}", "Minimize", ViewportCommand::Minimized(true)),
+            if maximized {
+                ("\u{e923}", "Restore", ViewportCommand::Maximized(false))
+            } else {
+                ("\u{e922}", "Maximize", ViewportCommand::Maximized(true))
+            },
+            ("\u{e8bb}", "Close", ViewportCommand::Close),
         ]
         .into_iter()
         .enumerate()
         {
             let b = rect(w - 137. + 46. * i as f32, 1., 46., 32.);
             let r = ui.interact(b, Id::new(("window", i)), Sense::click());
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr(name)));
             let close = i == 2 && r.hovered();
             if r.hovered() {
                 ui.painter().rect_filled(
@@ -950,6 +1003,9 @@ impl App {
                         NorthWest | SouthEast => egui::CursorIcon::ResizeNwSe,
                         _ => egui::CursorIcon::ResizeNeSw,
                     });
+                r.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Other, true, tr("Resize window"))
+                });
                 if r.drag_started() {
                     ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
                 }
@@ -974,6 +1030,18 @@ impl App {
             }));
         }
         let palette = Palette::new(dark);
+        if !self.pinned {
+            let (size, maximized) = ctx.input(|i| {
+                let viewport = i.viewport();
+                (
+                    viewport.inner_rect.map(|r| r.size()),
+                    viewport.maximized == Some(true),
+                )
+            });
+            if !maximized && size.is_some() {
+                self.window = size;
+            }
+        }
         self.keyboard(ctx);
         if matches!(self.page, Page::Convert(_)) && !self.converter_font_loaded {
             self.converter_font_loaded = true;
@@ -1049,6 +1117,11 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.render(ctx);
     }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        // Nothing to tell anyone at exit if the folder can't be written.
+        let _ = crate::state::store(&self.saved());
+    }
 }
 
 pub(crate) fn text_key(text: &str) -> Option<Action> {
@@ -1115,11 +1188,17 @@ pub(crate) fn keypad() -> [(Face<'static>, Action, Tone); 24] {
 /// Opens the calculator window and runs it until it closes.
 pub(crate) fn run() -> eframe::Result {
     Language::System.activate();
+    let saved = crate::state::load();
+    let size = saved
+        .window
+        .map(|[width, height]| Vec2::new(width, height))
+        .filter(|size| size.x.is_finite() && size.y.is_finite())
+        .map_or(INIT_SIZE, |size| size.clamp(INIT_SIZE, Vec2::splat(8000.0)));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_decorations(false)
             .with_title(tr("Calculator"))
-            .with_inner_size(INIT_SIZE)
+            .with_inner_size(size)
             .with_min_inner_size(INIT_SIZE)
             .with_icon(egui::IconData {
                 rgba: crate::platform::app_icon(32).into_rgba8().into_raw(),
@@ -1134,18 +1213,7 @@ pub(crate) fn run() -> eframe::Result {
         Box::new(move |creation| {
             crate::platform::round_corners(creation);
             crate::fonts::configure_fonts(&creation.egui_ctx);
-            Ok(Box::new(App {
-                page: Page::Standard,
-                theme: match locale::theme_path()
-                    .and_then(|p| std::fs::read_to_string(p).ok())
-                    .as_deref()
-                {
-                    Some("dark") => Theme::Dark,
-                    Some("light") => Theme::Light,
-                    _ => Theme::System,
-                },
-                ..Default::default()
-            }))
+            Ok(Box::new(App::restored(&saved)))
         }),
     )
 }
@@ -1224,6 +1292,34 @@ pub(crate) mod desktop_tests {
         }
         assert_eq!(app.standard.display(), "5");
         assert_eq!(app.standard.equation(), "2 + 3 =");
+    }
+
+    #[test]
+    fn saved_state_restores_history_memory_and_equations() {
+        let saved = crate::state::Saved {
+            theme: "dark".into(),
+            standard_history: vec![
+                ("0.1 + 0.2 =".into(), "0.3".into()),
+                ("bad".into(), "not a number".into()),
+            ],
+            standard_memory: vec!["5".into(), "7.25".into()],
+            scientific_history: vec![("2^0.5".into(), "1.4142".into())],
+            scientific_memory: vec!["3".into()],
+            equations: vec!["y=x^2".into(), String::new(), "y=sin(x)".into()],
+            ..Default::default()
+        };
+        let app = App::restored(&saved);
+        assert!(app.theme == Theme::Dark);
+        assert_eq!(app.standard.history.len(), 1);
+        let again = app.saved();
+        assert_eq!(
+            again.standard_history,
+            vec![("0.1 + 0.2 =".into(), "0.3".into())]
+        );
+        assert_eq!(again.standard_memory, vec!["5", "7.25"]);
+        assert_eq!(again.scientific_history, saved.scientific_history);
+        assert_eq!(again.scientific_memory, saved.scientific_memory);
+        assert_eq!(again.equations, vec!["y=x^2", "y=sin(x)"]);
     }
 
     #[test]
