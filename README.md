@@ -18,7 +18,9 @@ The app follows the Windows display language automatically. Russian selects Russ
 
 Standard shows up to 16 significant digits and Scientific shows up to 32. Both store decimal values in memory and history. Graphing evaluates expressions with the scientific engine and uses floating-point coordinates for drawing. Converters use decimal coefficients and exchange rates. The source data limits their accuracy. The separate command-line evaluator uses the same decimal engine as Scientific.
 
-Run `cargo bench` to time Standard and Scientific calculations without drawing or history updates. Earlier hand measurements of the app are in [docs/benchmarks.md](docs/benchmarks.md).
+The desktop app maps the Segoe fonts from Windows instead of copying them and keeps its glyph atlas small. Idle, it uses about 67 MiB of RAM and 51 MiB of private memory with a software OpenGL driver, 11 MiB less than 2.7.0.
+
+Run `cargo bench` to time Standard and Scientific calculations without drawing or history updates. Memory, speed and response measurements of the app are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Calculator modes
 

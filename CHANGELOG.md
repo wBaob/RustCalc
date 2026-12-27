@@ -2,6 +2,12 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
+## Unreleased
+
+- Map the Segoe fonts from the Windows font folder instead of reading them into memory, so egui no longer keeps two private copies of each font file.
+- Keep the glyph atlas at most 2048 pixels wide instead of the driver's largest texture size, usually 16384 pixels. The same glyphs take a quarter of the memory or less, in the app and in the graphics driver.
+- Together these use about 11 MiB less RAM and private memory on Windows, with the same launch time, results and drawing. See [docs/benchmarks.md](docs/benchmarks.md).
+
 ## [2.7.0](https://github.com/wBaob/RustCalc/releases/tag/v2.7.0)
 
 - Read implied multiplication such as `2pi` and `3(1 + 2)`, and the symbols `π`, `√`, `∛`, `²` and `³`, in every mode and in the CLI.
