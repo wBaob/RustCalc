@@ -1,118 +1,26 @@
+use crate::grid_cell;
 use crate::locale::tr;
-use crate::modes::grid_cell;
 use crate::{Palette, Tone, caption, control, font, glyph, label, rect, semibold};
 use eframe::egui::{self, Align2, Key, Pos2, Rect, Ui, Vec2};
+use rustcalc::programmer::{self, Op};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Op {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Mod,
-    And,
-    Or,
-    Xor,
-    Nand,
-    Nor,
-    Lsh,
-    Rsh,
-    LogicalRsh,
-    Rol,
-    Ror,
-}
-
-impl Op {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Add => "+",
-            Self::Sub => "−",
-            Self::Mul => "×",
-            Self::Div => "÷",
-            Self::Mod => "mod",
-            Self::And => "AND",
-            Self::Or => "OR",
-            Self::Xor => "XOR",
-            Self::Nand => "NAND",
-            Self::Nor => "NOR",
-            Self::Lsh => "«",
-            Self::Rsh => "»",
-            Self::LogicalRsh => ">>>",
-            Self::Rol => "RoL",
-            Self::Ror => "RoR",
-        }
-    }
-
-    fn apply(self, left: u64, right: u64, width: u32) -> Result<u64, &'static str> {
-        let amount = (right % u64::from(width)) as u32;
-        let a = signed(left, width);
-        let b = signed(right, width);
-        let value = match self {
-            Self::Add => left.wrapping_add(right),
-            Self::Sub => left.wrapping_sub(right),
-            Self::Mul => left.wrapping_mul(right),
-            Self::Div | Self::Mod if right == 0 => return Err("Cannot divide by zero"),
-            // Windows Calculator rejects shifts by the word size or more.
-            Self::Lsh | Self::Rsh | Self::LogicalRsh if right >= u64::from(width) => {
-                return Err("Result is undefined");
-            }
-            Self::Div => a.wrapping_div(b) as u64,
-            Self::Mod => a.wrapping_rem(b) as u64,
-            Self::And => left & right,
-            Self::Or => left | right,
-            Self::Xor => left ^ right,
-            Self::Nand => !(left & right),
-            Self::Nor => !(left | right),
-            Self::Lsh => left << amount,
-            Self::Rsh => (a >> amount) as u64,
-            Self::LogicalRsh => left >> amount,
-            Self::Rol if amount > 0 => (left << amount) | (left >> (width - amount)),
-            Self::Ror if amount > 0 => (left >> amount) | (left << (width - amount)),
-            Self::Rol | Self::Ror => left,
-        };
-        Ok(value & mask(width))
-    }
-}
-fn signed(value: u64, width: u32) -> i64 {
-    ((value << (64 - width)) as i64) >> (64 - width)
-}
-fn mask(width: u32) -> u64 {
-    u64::MAX >> (64 - width)
-}
-
+/// The Programmer page: the keypad engine and whether the bit keypad shows.
+#[derive(Default)]
 pub(crate) struct Programmer {
-    value: u64,
-    radix: u32,
-    width: u32,
-    pending: Option<(u64, Op)>,
-    repeat: Option<(u64, Op)>,
-    waiting: bool,
-    replace: bool,
-    equation: String,
-    error: Option<&'static str>,
-    memory: Option<u64>,
-    stack: Vec<Option<(u64, Op)>>,
+    engine: programmer::Programmer,
     bits: bool,
-    shift: Op,
 }
 
-impl Default for Programmer {
-    fn default() -> Self {
-        Self {
-            value: 0,
-            radix: 10,
-            width: 64,
-            pending: None,
-            repeat: None,
-            waiting: false,
-            replace: false,
-            equation: String::new(),
-            error: None,
-            memory: None,
-            stack: Vec::new(),
-            bits: false,
-            shift: Op::Rsh,
-        }
+impl std::ops::Deref for Programmer {
+    type Target = programmer::Programmer;
+    fn deref(&self) -> &Self::Target {
+        &self.engine
+    }
+}
+
+impl std::ops::DerefMut for Programmer {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.engine
     }
 }
 
@@ -125,7 +33,7 @@ impl Programmer {
         let w = bounds.width();
         let display = self
             .error
-            .map(str::to_owned)
+            .map(|error| tr(error.english()).to_owned())
             .unwrap_or_else(|| self.value_in(self.radix));
         let size = (w / (display.chars().count().max(1) as f32 * 0.53)).clamp(13.0, 26.0);
         label(
@@ -253,7 +161,10 @@ impl Programmer {
                 match i {
                     0 => self.bits = false,
                     1 => self.bits = true,
-                    2 => self.set_width(if self.width == 8 { 64 } else { self.width / 2 }),
+                    2 => {
+                        let width = if self.width == 8 { 64 } else { self.width / 2 };
+                        self.set_width(width);
+                    }
                     3 => self.memory = Some(self.value),
                     _ => {
                         if let Some(v) = self.memory {
@@ -293,7 +204,7 @@ impl Programmer {
                     cell * 0.21,
                     row * 0.60,
                 );
-                let name = format!("{} {bit}", if crate::russian() { "Бит" } else { "Bit" });
+                let name = format!("{} {bit}", tr("Bit"));
                 let mut colors = palette;
                 if flag {
                     colors.ink = palette.accent;
@@ -305,11 +216,7 @@ impl Programmer {
                     if enabled { Tone::Clear } else { Tone::Disabled },
                     colors,
                 ) {
-                    self.value ^= 1u64 << bit;
-                    self.error = None;
-                    self.waiting = false;
-                    self.replace = true;
-                    self.repeat = None;
+                    self.toggle_bit(bit as u32);
                 }
                 ui.painter().text(
                     b.center(),
@@ -334,7 +241,7 @@ impl Programmer {
                 "4", "5", "6", "−", "E", "1", "2", "3", "+", "F", "±", "0", ".", "=",
             ];
             for (i, text) in keys.into_iter().enumerate() {
-                let text = if text == "C" && self.value != 0 && !self.waiting && !self.replace {
+                let text = if text == "C" && self.is_entering() {
                     "CE"
                 } else {
                     text
@@ -434,206 +341,5 @@ impl Programmer {
                 _ => {}
             }
         }
-    }
-
-    fn set_value(&mut self, value: u64) {
-        self.value = value & mask(self.width);
-        self.replace = true;
-        self.waiting = false;
-        self.error = None;
-    }
-
-    fn set_width(&mut self, width: u32) {
-        let signed_decimal = self.radix == 10;
-        let current = if signed_decimal {
-            signed(self.value, self.width) as u64
-        } else {
-            self.value
-        };
-        self.width = width;
-        self.stack.clear();
-        self.set_value(current);
-        self.pending = None;
-        self.repeat = None;
-        self.equation.clear();
-    }
-
-    fn digit(&mut self, ch: char) {
-        if let Some(digit) = ch.to_digit(self.radix) {
-            let had_error = self.error.take().is_some();
-            if self.waiting || self.replace || had_error {
-                self.value = 0;
-                self.waiting = false;
-                self.replace = false;
-                self.repeat = None;
-            }
-            let max = if self.radix == 10 {
-                mask(self.width) >> 1
-            } else {
-                mask(self.width)
-            };
-            if let Some(value) = self
-                .value
-                .checked_mul(u64::from(self.radix))
-                .and_then(|v| v.checked_add(u64::from(digit)))
-                .filter(|&v| v <= max)
-            {
-                self.value = value;
-            }
-        }
-    }
-
-    fn choose(&mut self, op: Op) {
-        if self.error.is_some() {
-            return;
-        }
-        if self.pending.is_some() && !self.waiting {
-            self.equals();
-        }
-        if self.error.is_some() {
-            return;
-        }
-        self.pending = Some((self.value, op));
-        self.equation = format!("{} {}", self.value_in(self.radix), op.name());
-        self.waiting = true;
-        self.repeat = None;
-    }
-
-    fn equals(&mut self) {
-        if self.error.is_some() {
-            return;
-        }
-        let operation = self
-            .pending
-            .take()
-            .map(|(left, op)| (left, self.value, op))
-            .or_else(|| self.repeat.map(|(right, op)| (self.value, right, op)));
-        if let Some((left, right, op)) = operation {
-            self.equation = format!(
-                "{} {} {} =",
-                number(left, self.radix, self.width),
-                op.name(),
-                number(right, self.radix, self.width)
-            );
-            match op.apply(left, right, self.width) {
-                Ok(v) => {
-                    self.set_value(v);
-                    self.repeat = Some((right, op));
-                }
-                Err(error) => {
-                    self.error = Some(error);
-                    self.repeat = None;
-                }
-            }
-        }
-    }
-
-    fn command(&mut self, key: &str) {
-        match key {
-            "(" => {
-                self.stack.push(self.pending.take());
-                self.value = 0;
-                self.waiting = false;
-                self.replace = true;
-                self.repeat = None;
-                self.equation.push('(');
-            }
-            ")" => {
-                if let Some(pending) = self.stack.pop() {
-                    if self.pending.is_some() {
-                        self.equals();
-                    }
-                    self.pending = pending;
-                    self.waiting = false;
-                    self.replace = true;
-                    self.repeat = None;
-                }
-            }
-            "=" => {
-                while !self.stack.is_empty() {
-                    self.command(")");
-                }
-                self.equals();
-            }
-            "CE" => {
-                self.set_value(0);
-                self.replace = false;
-            }
-            "C" => {
-                self.stack.clear();
-                self.set_value(0);
-                self.pending = None;
-                self.repeat = None;
-                self.equation.clear();
-                self.replace = false;
-            }
-            "⌫" if !self.waiting && !self.replace && self.error.is_none() => {
-                self.value /= u64::from(self.radix)
-            }
-            "±" => self.set_value(0u64.wrapping_sub(self.value)),
-            "NOT" => self.set_value(!self.value),
-            "+" => self.choose(Op::Add),
-            "−" | "-" => self.choose(Op::Sub),
-            "×" | "*" => self.choose(Op::Mul),
-            "÷" | "/" => self.choose(Op::Div),
-            "%" => self.choose(Op::Mod),
-            "&" | "AND" => self.choose(Op::And),
-            "|" => self.choose(Op::Or),
-            "^" => self.choose(Op::Xor),
-            "«" | "<" => self.choose(if self.shift == Op::Ror {
-                Op::Rol
-            } else {
-                Op::Lsh
-            }),
-            "»" | ">" => self.choose(self.shift),
-            _ => {}
-        }
-    }
-
-    fn value_in(&self, radix: u32) -> String {
-        number(self.value, radix, self.width)
-    }
-}
-
-fn number(value: u64, radix: u32, width: u32) -> String {
-    let (text, grouping) = match radix {
-        16 => (format!("{value:X}"), 4),
-        8 => (format!("{value:o}"), 3),
-        2 => (format!("{value:b}"), 4),
-        _ => return signed(value, width).to_string(),
-    };
-    let mut output = String::new();
-    for (i, ch) in text.chars().enumerate() {
-        if i != 0 && (text.len() - i) % grouping == 0 {
-            output.push(' ');
-        }
-        output.push(ch);
-    }
-    output
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn wraps_signed_words_and_implements_shift_modes() {
-        assert_eq!(signed(255, 8), -1);
-        assert_eq!(Op::Add.apply(255, 1, 8), Ok(0));
-        assert_eq!(Op::Rsh.apply(240, 2, 8), Ok(252));
-        assert_eq!(Op::LogicalRsh.apply(240, 2, 8), Ok(60));
-        assert_eq!(Op::Rol.apply(129, 1, 8), Ok(3));
-        assert_eq!(Op::Ror.apply(3, 1, 8), Ok(129));
-        assert_eq!(Op::Lsh.apply(1, 7, 8), Ok(128));
-    }
-
-    #[test]
-    fn rejects_shifts_by_the_word_size_or_more() {
-        for op in [Op::Lsh, Op::Rsh, Op::LogicalRsh] {
-            assert_eq!(op.apply(1, 8, 8), Err("Result is undefined"));
-            assert_eq!(op.apply(1, 64, 64), Err("Result is undefined"));
-            // A negative amount is a large unsigned word.
-            assert_eq!(op.apply(1, mask(8), 8), Err("Result is undefined"));
-        }
-        assert_eq!(Op::Lsh.apply(1, 63, 64), Ok(1 << 63));
     }
 }

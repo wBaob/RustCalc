@@ -10,6 +10,9 @@ Versions below correspond to the original commits and package versions in Cargo.
 - Keep the constant `e` instead of recomputing it for every use, which makes expressions with `e` about five times faster.
 - Store variables with `a = 5` and reuse the last result as `ans` in the CLI.
 - Add the CLI options `--version`, `--rad`, `--grad`, `--digits` and `--lang`, with English messages and help. The CLI now follows the system language.
+- Convert units in the CLI, as in `convert 5 km mi`.
+- Move the Programmer, unit, currency and date engines and all number formatting into the `rustcalc` library, with their own tests, and keep errors as values that the app translates.
+- Split the desktop app into modules for the window, widgets, fonts, platform code and each page, without `#[path]` attributes, and move its remaining Russian text into the translation table.
 
 - Share the calculation engines through a `rustcalc` library and replace the unmaintained `meval` parser with one that keeps decimal literals exact.
 - Evaluate command-line expressions with the decimal engine, including Scientific functions and the constants `pi` and `e`.

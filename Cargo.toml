@@ -19,14 +19,13 @@ path = "src/gui/main.rs"
 required-features = ["gui"]
 
 [features]
-gui = ["dep:getrandom", "dep:serde_json", "dep:raw-window-handle", "dep:image", "dep:eframe", "dep:chrono", "dep:serde", "dep:ureq"]
+gui = ["dep:getrandom", "dep:serde_json", "dep:raw-window-handle", "dep:image", "dep:eframe", "dep:serde", "dep:ureq"]
 
 [dependencies]
 astro-float-num = { version = "0.3", default-features = false, features = ["std"] }
 
 [dependencies.chrono]
 version = "0.4"
-optional = true
 
 [dependencies.serde]
 version = "1"

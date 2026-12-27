@@ -1,9 +1,9 @@
-use super::{Angle, precise};
+use crate::grid_cell;
 use crate::locale::tr;
-use crate::modes::grid_cell;
 use crate::{Palette, Tone, caption, control, font, glyph, label, rect, semibold};
 use bigdecimal::BigDecimal as D;
 use eframe::egui::{self, Align2, Key, Pos2, Rect, Ui, Vec2};
+use rustcalc::{Angle, precise};
 
 #[derive(Default)]
 pub(crate) struct Scientific {
@@ -51,7 +51,7 @@ impl Scientific {
                 egui::Event::Copy => ui.ctx().copy_text(
                     self.current_value()
                         .as_ref()
-                        .map(precise::display)
+                        .map(rustcalc::format::scientific)
                         .unwrap_or_else(|| self.expression.clone()),
                 ),
                 _ => {}
@@ -75,7 +75,7 @@ impl Scientific {
             Some(Ok(v)) if self.fixed => {
                 crate::decimal(&v.with_prec(32).normalized().to_scientific_notation())
             }
-            Some(Ok(v)) => crate::decimal(&precise::display(v)),
+            Some(Ok(v)) => crate::decimal(&rustcalc::format::scientific(v)),
             Some(Err(e)) => tr(e).into(),
             None if self.expression.is_empty() => "0".into(),
             None => crate::decimal(&self.expression),
@@ -286,13 +286,16 @@ impl Scientific {
                         let mut selected = None;
                         if memory {
                             for value in &self.memory {
-                                if ui.button(precise::display(value)).clicked() {
+                                if ui.button(rustcalc::format::scientific(value)).clicked() {
                                     selected = Some(value.clone());
                                 }
                             }
                         } else {
                             for (expression, value) in self.history.iter().rev() {
-                                let label = format!("{expression} = {}", precise::display(value));
+                                let label = format!(
+                                    "{expression} = {}",
+                                    rustcalc::format::scientific(value)
+                                );
                                 if ui.button(label).clicked() {
                                     selected = Some(value.clone());
                                 }
@@ -431,11 +434,7 @@ impl Scientific {
                 }
                 if self.expression.len() < 512 {
                     self.expression
-                        .push_str(if text == "." && crate::russian() {
-                            ","
-                        } else {
-                            text
-                        });
+                        .push_str(if text == "." { tr(".") } else { text });
                 }
             }
         }
@@ -617,8 +616,25 @@ mod tests {
         assert_eq!(c.current_value().unwrap(), c.history[0].1);
     }
     #[test]
+    fn evaluates_parentheses_trigonometry_and_factorial() {
+        let value = |text| {
+            bigdecimal::ToPrimitive::to_f64(&precise::compute(text, Angle::Degrees).unwrap())
+                .unwrap()
+        };
+        assert_eq!(value("(2 + 3)*4"), 20.0);
+        assert!((value("sin(90)") - 1.0).abs() < 1e-12);
+        assert_eq!(value("fact(5) + log(100)"), 122.0);
+        assert_eq!(value("root(-8,3)"), -2.0);
+    }
+
+    #[test]
     fn scientific_sequences() {
-        use super::super::evaluate;
+        let evaluate = |expression: &str, angle| -> Result<f64, &'static str> {
+            use bigdecimal::ToPrimitive;
+            precise::compute(expression, angle)
+                .map_err(super::super::error_message)
+                .and_then(|v| v.to_f64().ok_or("Overflow"))
+        };
         for (expression, want) in [
             ("dms(12.5)", 12.3),
             ("degrees(12.3)", 12.5),

@@ -1,0 +1,382 @@
+//! The Programmer keypad: integer words of 8 to 64 bits in four bases, with
+//! left-to-right evaluation, parentheses and bitwise operators.
+
+use crate::CalcError;
+
+/// A Programmer operator on words of 8 to 64 bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    And,
+    Or,
+    Xor,
+    Nand,
+    Nor,
+    Lsh,
+    Rsh,
+    LogicalRsh,
+    Rol,
+    Ror,
+}
+
+impl Op {
+    /// The operator as the equation shows it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Sub => "−",
+            Self::Mul => "×",
+            Self::Div => "÷",
+            Self::Mod => "mod",
+            Self::And => "AND",
+            Self::Or => "OR",
+            Self::Xor => "XOR",
+            Self::Nand => "NAND",
+            Self::Nor => "NOR",
+            Self::Lsh => "«",
+            Self::Rsh => "»",
+            Self::LogicalRsh => ">>>",
+            Self::Rol => "RoL",
+            Self::Ror => "RoR",
+        }
+    }
+
+    /// Applies the operator to two words of `width` bits.
+    pub fn apply(self, left: u64, right: u64, width: u32) -> Result<u64, CalcError> {
+        let amount = (right % u64::from(width)) as u32;
+        let a = signed(left, width);
+        let b = signed(right, width);
+        let value = match self {
+            Self::Add => left.wrapping_add(right),
+            Self::Sub => left.wrapping_sub(right),
+            Self::Mul => left.wrapping_mul(right),
+            Self::Div | Self::Mod if right == 0 => return Err(CalcError::DivideByZero),
+            // Windows Calculator rejects shifts by the word size or more.
+            Self::Lsh | Self::Rsh | Self::LogicalRsh if right >= u64::from(width) => {
+                return Err(CalcError::Undefined);
+            }
+            Self::Div => a.wrapping_div(b) as u64,
+            Self::Mod => a.wrapping_rem(b) as u64,
+            Self::And => left & right,
+            Self::Or => left | right,
+            Self::Xor => left ^ right,
+            Self::Nand => !(left & right),
+            Self::Nor => !(left | right),
+            Self::Lsh => left << amount,
+            Self::Rsh => (a >> amount) as u64,
+            Self::LogicalRsh => left >> amount,
+            Self::Rol if amount > 0 => (left << amount) | (left >> (width - amount)),
+            Self::Ror if amount > 0 => (left >> amount) | (left << (width - amount)),
+            Self::Rol | Self::Ror => left,
+        };
+        Ok(value & mask(width))
+    }
+}
+/// The word read as a signed two's complement number.
+pub fn signed(value: u64, width: u32) -> i64 {
+    ((value << (64 - width)) as i64) >> (64 - width)
+}
+/// The bits a word of `width` bits keeps.
+pub fn mask(width: u32) -> u64 {
+    u64::MAX >> (64 - width)
+}
+
+/// The state of the Programmer keypad.
+#[derive(Debug)]
+pub struct Programmer {
+    /// The word on the display, masked to `width` bits.
+    pub value: u64,
+    /// The base that keys enter and the display shows: 16, 10, 8 or 2.
+    pub radix: u32,
+    /// The word size in bits: 8, 16, 32 or 64.
+    pub width: u32,
+    /// The pending operation, as the line above the display shows it.
+    pub equation: String,
+    pub error: Option<CalcError>,
+    pub memory: Option<u64>,
+    /// The right shift that » uses: arithmetic, logical or rotation.
+    pub shift: Op,
+    pending: Option<(u64, Op)>,
+    repeat: Option<(u64, Op)>,
+    waiting: bool,
+    replace: bool,
+    stack: Vec<Option<(u64, Op)>>,
+}
+
+impl Default for Programmer {
+    fn default() -> Self {
+        Self {
+            value: 0,
+            radix: 10,
+            width: 64,
+            equation: String::new(),
+            error: None,
+            memory: None,
+            shift: Op::Rsh,
+            pending: None,
+            repeat: None,
+            waiting: false,
+            replace: false,
+            stack: Vec::new(),
+        }
+    }
+}
+
+impl Programmer {
+    /// Whether digits extend the value on the display, so C acts as CE.
+    pub fn is_entering(&self) -> bool {
+        self.value != 0 && !self.waiting && !self.replace
+    }
+
+    /// Flips one bit of the value, as the bit keypad does.
+    pub fn toggle_bit(&mut self, bit: u32) {
+        self.value ^= 1u64 << bit;
+        self.error = None;
+        self.waiting = false;
+        self.replace = true;
+        self.repeat = None;
+    }
+
+    /// Shows `value`, masked to the word size, as a finished entry.
+    pub fn set_value(&mut self, value: u64) {
+        self.value = value & mask(self.width);
+        self.replace = true;
+        self.waiting = false;
+        self.error = None;
+    }
+
+    /// Changes the word size, keeping a decimal value's sign.
+    pub fn set_width(&mut self, width: u32) {
+        let signed_decimal = self.radix == 10;
+        let current = if signed_decimal {
+            signed(self.value, self.width) as u64
+        } else {
+            self.value
+        };
+        self.width = width;
+        self.stack.clear();
+        self.set_value(current);
+        self.pending = None;
+        self.repeat = None;
+        self.equation.clear();
+    }
+
+    /// Enters a digit of the current base.
+    pub fn digit(&mut self, ch: char) {
+        if let Some(digit) = ch.to_digit(self.radix) {
+            let had_error = self.error.take().is_some();
+            if self.waiting || self.replace || had_error {
+                self.value = 0;
+                self.waiting = false;
+                self.replace = false;
+                self.repeat = None;
+            }
+            let max = if self.radix == 10 {
+                mask(self.width) >> 1
+            } else {
+                mask(self.width)
+            };
+            if let Some(value) = self
+                .value
+                .checked_mul(u64::from(self.radix))
+                .and_then(|v| v.checked_add(u64::from(digit)))
+                .filter(|&v| v <= max)
+            {
+                self.value = value;
+            }
+        }
+    }
+
+    /// Starts an operation with the value on the display.
+    pub fn choose(&mut self, op: Op) {
+        if self.error.is_some() {
+            return;
+        }
+        if self.pending.is_some() && !self.waiting {
+            self.equals();
+        }
+        if self.error.is_some() {
+            return;
+        }
+        self.pending = Some((self.value, op));
+        self.equation = format!("{} {}", self.value_in(self.radix), op.name());
+        self.waiting = true;
+        self.repeat = None;
+    }
+
+    fn equals(&mut self) {
+        if self.error.is_some() {
+            return;
+        }
+        let operation = self
+            .pending
+            .take()
+            .map(|(left, op)| (left, self.value, op))
+            .or_else(|| self.repeat.map(|(right, op)| (self.value, right, op)));
+        if let Some((left, right, op)) = operation {
+            self.equation = format!(
+                "{} {} {} =",
+                number(left, self.radix, self.width),
+                op.name(),
+                number(right, self.radix, self.width)
+            );
+            match op.apply(left, right, self.width) {
+                Ok(v) => {
+                    self.set_value(v);
+                    self.repeat = Some((right, op));
+                }
+                Err(error) => {
+                    self.error = Some(error);
+                    self.repeat = None;
+                }
+            }
+        }
+    }
+
+    /// Presses a key other than a digit, by its label.
+    pub fn command(&mut self, key: &str) {
+        match key {
+            "(" => {
+                self.stack.push(self.pending.take());
+                self.value = 0;
+                self.waiting = false;
+                self.replace = true;
+                self.repeat = None;
+                self.equation.push('(');
+            }
+            ")" => {
+                if let Some(pending) = self.stack.pop() {
+                    if self.pending.is_some() {
+                        self.equals();
+                    }
+                    self.pending = pending;
+                    self.waiting = false;
+                    self.replace = true;
+                    self.repeat = None;
+                }
+            }
+            "=" => {
+                while !self.stack.is_empty() {
+                    self.command(")");
+                }
+                self.equals();
+            }
+            "CE" => {
+                self.set_value(0);
+                self.replace = false;
+            }
+            "C" => {
+                self.stack.clear();
+                self.set_value(0);
+                self.pending = None;
+                self.repeat = None;
+                self.equation.clear();
+                self.replace = false;
+            }
+            "⌫" if !self.waiting && !self.replace && self.error.is_none() => {
+                self.value /= u64::from(self.radix)
+            }
+            "±" => self.set_value(0u64.wrapping_sub(self.value)),
+            "NOT" => self.set_value(!self.value),
+            "+" => self.choose(Op::Add),
+            "−" | "-" => self.choose(Op::Sub),
+            "×" | "*" => self.choose(Op::Mul),
+            "÷" | "/" => self.choose(Op::Div),
+            "%" => self.choose(Op::Mod),
+            "&" | "AND" => self.choose(Op::And),
+            "|" => self.choose(Op::Or),
+            "^" => self.choose(Op::Xor),
+            "«" | "<" => self.choose(if self.shift == Op::Ror {
+                Op::Rol
+            } else {
+                Op::Lsh
+            }),
+            "»" | ">" => self.choose(self.shift),
+            _ => {}
+        }
+    }
+
+    /// The value in `radix`, grouped as the display shows it.
+    pub fn value_in(&self, radix: u32) -> String {
+        number(self.value, radix, self.width)
+    }
+}
+
+/// A word in `radix`: grouped digits, or a signed decimal.
+pub fn number(value: u64, radix: u32, width: u32) -> String {
+    let (text, grouping) = match radix {
+        16 => (format!("{value:X}"), 4),
+        8 => (format!("{value:o}"), 3),
+        2 => (format!("{value:b}"), 4),
+        _ => return signed(value, width).to_string(),
+    };
+    let mut output = String::new();
+    for (i, ch) in text.chars().enumerate() {
+        if i != 0 && (text.len() - i) % grouping == 0 {
+            output.push(' ');
+        }
+        output.push(ch);
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wraps_signed_words_and_implements_shift_modes() {
+        assert_eq!(signed(255, 8), -1);
+        assert_eq!(Op::Add.apply(255, 1, 8), Ok(0));
+        assert_eq!(Op::Rsh.apply(240, 2, 8), Ok(252));
+        assert_eq!(Op::LogicalRsh.apply(240, 2, 8), Ok(60));
+        assert_eq!(Op::Rol.apply(129, 1, 8), Ok(3));
+        assert_eq!(Op::Ror.apply(3, 1, 8), Ok(129));
+        assert_eq!(Op::Lsh.apply(1, 7, 8), Ok(128));
+    }
+
+    #[test]
+    fn chains_operations_and_parentheses() {
+        let mut p = Programmer::default();
+        for key in ["1", "2"] {
+            p.digit(key.chars().next().unwrap());
+        }
+        p.command("+");
+        p.command("(");
+        p.digit('3');
+        p.command("×");
+        p.digit('4');
+        p.command(")");
+        p.command("=");
+        assert_eq!(p.value, 24);
+        p.radix = 16;
+        assert_eq!(p.value_in(16), "18");
+        p.command("÷");
+        p.digit('0');
+        p.command("=");
+        assert_eq!(p.error, Some(CalcError::DivideByZero));
+        p.set_width(8);
+        p.set_value(300);
+        assert_eq!(p.value, 44);
+        p.radix = 10;
+        p.set_value(255);
+        assert_eq!(p.value_in(10), "-1");
+        p.toggle_bit(7);
+        assert_eq!(p.value, 127);
+        assert!(!p.is_entering());
+    }
+
+    #[test]
+    fn rejects_shifts_by_the_word_size_or_more() {
+        for op in [Op::Lsh, Op::Rsh, Op::LogicalRsh] {
+            assert_eq!(op.apply(1, 8, 8), Err(CalcError::Undefined));
+            assert_eq!(op.apply(1, 64, 64), Err(CalcError::Undefined));
+            // A negative amount is a large unsigned word.
+            assert_eq!(op.apply(1, mask(8), 8), Err(CalcError::Undefined));
+        }
+        assert_eq!(Op::Lsh.apply(1, 63, 64), Ok(1 << 63));
+    }
+}

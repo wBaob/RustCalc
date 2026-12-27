@@ -1,9 +1,49 @@
 //! Calculation engines shared by the desktop calculator and the command-line
 //! evaluator. Nothing here depends on the user interface.
 
+pub mod currency;
+pub mod dates;
 pub mod expr;
+pub mod format;
 pub mod precise;
+pub mod programmer;
 pub mod standard;
+pub mod units;
+
+/// Why a keypad calculation has no value, in the words Windows Calculator
+/// shows. The desktop app translates [`CalcError::english`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalcError {
+    DivideByZero,
+    Undefined,
+    InvalidInput,
+    Overflow,
+}
+
+impl CalcError {
+    pub fn english(self) -> &'static str {
+        match self {
+            Self::DivideByZero => "Cannot divide by zero",
+            Self::Undefined => "Result is undefined",
+            Self::InvalidInput => "Invalid input",
+            Self::Overflow => "Overflow",
+        }
+    }
+}
+
+impl From<precise::EvalError> for CalcError {
+    fn from(error: precise::EvalError) -> Self {
+        match error {
+            precise::EvalError::DivisionByZero => Self::DivideByZero,
+            precise::EvalError::OutOfRange => Self::Overflow,
+            precise::EvalError::Undefined
+            | precise::EvalError::UnknownVariable(_)
+            | precise::EvalError::UnknownFunction(..)
+            | precise::EvalError::WrongArgumentCount { .. }
+            | precise::EvalError::InvalidExpression => Self::InvalidInput,
+        }
+    }
+}
 
 /// The unit for trigonometric arguments and results.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

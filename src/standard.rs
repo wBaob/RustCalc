@@ -1,6 +1,9 @@
 //! The Standard keypad: immediate left-to-right evaluation with exact decimals.
 
+use crate::CalcError;
+use crate::format::standard as format_number;
 use bigdecimal::{BigDecimal as D, Zero};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operator {
     Add,
@@ -19,17 +22,17 @@ impl Operator {
         }
     }
 
-    /// Applies the operator, or returns the message that Standard shows.
-    pub fn apply(self, left: D, right: D) -> Result<D, &'static str> {
+    /// Applies the operator, or says why the result has no value.
+    pub fn apply(self, left: D, right: D) -> Result<D, CalcError> {
         let value = match self {
             Self::Add => left + right,
             Self::Subtract => left - right,
             Self::Multiply => left * right,
             Self::Divide if right.is_zero() => {
                 return Err(if left.is_zero() {
-                    "Result is undefined"
+                    CalcError::Undefined
                 } else {
-                    "Cannot divide by zero"
+                    CalcError::DivideByZero
                 });
             }
             Self::Divide => left / right,
@@ -66,7 +69,7 @@ enum Entry {
     Empty,
     Waiting(D),
     Result(D),
-    Error(&'static str),
+    Error(CalcError),
 }
 
 impl Entry {
@@ -98,11 +101,20 @@ pub struct Calculator {
 }
 
 impl Calculator {
+    /// The number on the display in ASCII, or the English error message.
     pub fn display(&self) -> String {
         match &self.entry {
-            Entry::Editing(text) => text.replace('.', ",").replace('-', "−"),
-            Entry::Error(message) => (*message).into(),
+            Entry::Editing(text) => text.clone(),
+            Entry::Error(error) => error.english().into(),
             _ => format_number(&self.entry.value().unwrap_or_default()),
+        }
+    }
+
+    /// Why the display shows no number, if it doesn't.
+    pub fn error(&self) -> Option<CalcError> {
+        match self.entry {
+            Entry::Error(error) => Some(error),
+            _ => None,
         }
     }
 
@@ -126,7 +138,7 @@ impl Calculator {
     }
 
     pub fn number_for_clipboard(&self) -> Option<String> {
-        self.entry.value().map(|_| self.display().replace('−', "-"))
+        self.entry.value().map(|_| self.display())
     }
 
     pub fn paste_number(&mut self, text: &str) {
@@ -248,8 +260,8 @@ impl Calculator {
         self.equation.clear();
     }
 
-    fn error(&mut self, message: &'static str) {
-        self.entry = Entry::Error(message);
+    fn fail(&mut self, error: CalcError) {
+        self.entry = Entry::Error(error);
         self.pending = None;
         self.repeat = None;
         self.unary_operand = None;
@@ -272,7 +284,7 @@ impl Calculator {
                 self.entry = Entry::Waiting(left.clone());
                 self.equation = format!("{} {}", format_number(&left), next.symbol());
             }
-            Err(message) => self.error(message),
+            Err(error) => self.fail(error),
         }
     }
 
@@ -312,7 +324,7 @@ impl Calculator {
                     self.history.remove(0);
                 }
             }
-            Err(message) => self.error(message),
+            Err(error) => self.fail(error),
         }
     }
 
@@ -343,7 +355,10 @@ impl Calculator {
                 format!("sqr({operand})"),
                 Operator::Multiply.apply(value.clone(), value),
             ),
-            Action::Root => (format!("√({operand})"), value.sqrt().ok_or("Invalid input")),
+            Action::Root => (
+                format!("√({operand})"),
+                value.sqrt().ok_or(CalcError::InvalidInput),
+            ),
             Action::Inverse => (
                 format!("1/({operand})"),
                 Operator::Divide.apply(D::from(1), value),
@@ -364,7 +379,7 @@ impl Calculator {
         self.repeat = None;
         match result {
             Ok(result) => self.entry = Entry::Result(result),
-            Err(message) => self.error(message),
+            Err(error) => self.fail(error),
         }
     }
 
@@ -386,15 +401,15 @@ impl Calculator {
         };
         match updated {
             Ok(updated) => self.memory = Some(updated),
-            Err(message) => self.error(message),
+            Err(error) => self.fail(error),
         }
     }
 }
 
-fn checked(value: D) -> Result<D, &'static str> {
+fn checked(value: D) -> Result<D, CalcError> {
     let digits = value.digits();
     if value.fractional_digit_count().unsigned_abs() > 20000 || digits > 20000 {
-        return Err("Overflow");
+        return Err(CalcError::Overflow);
     }
     Ok(if digits > 100 {
         value.with_prec(100).normalized()
@@ -402,19 +417,9 @@ fn checked(value: D) -> Result<D, &'static str> {
         value
     })
 }
-pub fn format_number(value: &D) -> String {
-    let v = value.with_prec(16).normalized();
-    let exp = v.digits() as i64 - v.fractional_digit_count() - 1;
-    let text = if !(-8..16).contains(&exp) {
-        v.to_scientific_notation()
-    } else {
-        v.to_plain_string()
-    };
-    text.replace('.', ",").replace('-', "−")
-}
 #[cfg(test)]
 mod tests {
-    use super::{Action::*, Calculator, D, Operator::*, Zero};
+    use super::{Action::*, CalcError, Calculator, D, Operator::*, Zero};
 
     #[test]
     fn exact_history_and_memory() {
@@ -458,8 +463,8 @@ mod tests {
         assert_eq!(calculator.equation(), "10 + 1");
         calculator.press(Percent);
         calculator.press(Root);
-        assert_eq!(calculator.display(), "0,3162277660168379");
-        assert_eq!(calculator.equation(), "10 + √(0,1)");
+        assert_eq!(calculator.display(), "0.3162277660168379");
+        assert_eq!(calculator.equation(), "10 + √(0.1)");
     }
 
     #[test]
@@ -514,7 +519,7 @@ mod tests {
         for action in [Digit('4'), Binary(Divide), Digit('0'), Equals] {
             calculator.press(action);
         }
-        assert_eq!(calculator.display(), "Cannot divide by zero");
+        assert_eq!(calculator.error(), Some(CalcError::DivideByZero));
         for action in [
             Digit('7'),
             Binary(Add),
@@ -534,7 +539,7 @@ mod tests {
         for action in [Digit('8'), Digit('1'), Root, Square, Inverse] {
             calculator.press(action);
         }
-        assert_eq!(calculator.display(), "0,01234567901234568");
+        assert_eq!(calculator.display(), "0.01234567901234568");
         for action in [
             Clear,
             Negate,
@@ -546,6 +551,6 @@ mod tests {
         ] {
             calculator.press(action);
         }
-        assert_eq!(calculator.display(), "−2,3");
+        assert_eq!(calculator.display(), "-2.3");
     }
 }

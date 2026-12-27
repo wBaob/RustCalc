@@ -1,10 +1,10 @@
-use super::{Angle, precise};
+use super::format_value;
 use crate::locale::tr;
-use crate::modes::format_value;
 use crate::{Palette, font, rect};
 use bigdecimal::{BigDecimal as D, ToPrimitive};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use rustcalc::expr::Expr;
+use rustcalc::{Angle, precise};
 use std::{borrow::Cow, cell::RefCell};
 
 pub(crate) struct Graph {
@@ -300,7 +300,7 @@ impl Graph {
             };
             if crate::control(
                 ui,
-                crate::modes::grid_cell(keypad, i, 5, 7, 2.),
+                crate::grid_cell(keypad, i, 5, 7, 2.),
                 face,
                 tone,
                 palette,

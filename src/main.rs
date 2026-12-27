@@ -2,6 +2,7 @@ use bigdecimal::BigDecimal as D;
 use rustcalc::Angle;
 use rustcalc::expr::{Expr, ParseError, Syntax};
 use rustcalc::precise::{self, EvalError};
+use rustcalc::units;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -15,6 +16,7 @@ const HELP_RU: &str = "\
 Знак умножения можно опустить: 2pi, 3(1 + 2). Понимаются π, √, ², ³.
 Запятая отделяет дробную часть: 1,5 — это полтора.
 Переменные: a = 5, затем a * 2. ans — последний результат.
+Перевод единиц: convert 5 km mi, convert 100 °F °C или convert 1 ГБ МБ.
 Введите выражение (например, (2 + 3) * 4) или «выход».
 
 Запуск: calculator [параметры] [выражение]
@@ -32,6 +34,7 @@ constants pi and e. Separate function arguments with a semicolon: root(8; 3).
 The multiplication sign can be left out: 2pi, 3(1 + 2). π, √, ² and ³ work too.
 A comma is a decimal separator: 1,5 is one and a half.
 Variables: a = 5, then a * 2. ans is the last result.
+Unit conversion: convert 5 km mi, convert 100 °F °C or convert 1 GB MB.
 Enter an expression such as (2 + 3) * 4, or exit.
 
 Usage: calculator [options] [expression]
@@ -105,6 +108,11 @@ enum Failure {
     Eval(EvalError),
     /// An assignment to a constant, a function or `ans`.
     ReservedName(String),
+    /// `convert` without an amount and two units.
+    ConvertUsage,
+    UnknownUnit(String),
+    /// Two units that measure different things, such as km and kg.
+    IncompatibleUnits(String, String),
 }
 
 impl Failure {
@@ -125,6 +133,13 @@ impl Failure {
             }
             Self::Eval(error) => error.to_string(),
             Self::ReservedName(name) => format!("'{name}' is reserved and cannot be assigned"),
+            Self::ConvertUsage => {
+                "write convert, an amount and two units, as in convert 5 km mi".into()
+            }
+            Self::UnknownUnit(unit) => format!("unknown unit '{unit}'"),
+            Self::IncompatibleUnits(from, to) => {
+                format!("'{from}' and '{to}' measure different things")
+            }
         };
         let mut chars = text.chars();
         chars.next().map_or_else(String::new, |first| {
@@ -163,6 +178,13 @@ impl Failure {
             },
             Self::ReservedName(name) => {
                 format!("Имя «{name}» занято, ему нельзя присвоить значение.")
+            }
+            Self::ConvertUsage => {
+                "Напишите convert, количество и две единицы, например convert 5 km mi.".into()
+            }
+            Self::UnknownUnit(unit) => format!("Неизвестная единица «{unit}»."),
+            Self::IncompatibleUnits(from, to) => {
+                format!("«{from}» и «{to}» измеряют разные величины.")
             }
         }
     }
@@ -203,9 +225,50 @@ impl Session {
         .map_err(Failure::Eval)
     }
 
+    /// Converts `amount from to`, where the amount may be an expression.
+    fn convert(&mut self, request: &str, angle: Angle) -> Result<D, Failure> {
+        let mut words = request.split_whitespace().rev();
+        let (Some(to), Some(from)) = (words.next(), words.next()) else {
+            return Err(Failure::ConvertUsage);
+        };
+        let amount = words.rev().collect::<Vec<_>>().join(" ");
+        if amount.is_empty() {
+            return Err(Failure::ConvertUsage);
+        }
+        let lookup = |name: &str| {
+            let found = units::find(name);
+            if found.is_empty() {
+                Err(Failure::UnknownUnit(name.into()))
+            } else {
+                Ok(found)
+            }
+        };
+        let (sources, targets) = (lookup(from)?, lookup(to)?);
+        let (source, target) = sources
+            .iter()
+            .find_map(|&(category, source)| {
+                targets
+                    .iter()
+                    .find(|(other, _)| *other == category)
+                    .map(|&(_, target)| (source, target))
+            })
+            .ok_or_else(|| Failure::IncompatibleUnits(from.into(), to.into()))?;
+        let value = self.evaluate(&amount, angle)?;
+        Ok(source.convert(&value, target))
+    }
+
     /// Evaluates one line and returns the text to print.
     fn line(&mut self, line: &str, options: Options) -> Result<String, Failure> {
-        let show = |value: &D| precise::display_digits(value, options.digits);
+        let show = |value: &D| rustcalc::format::scientific_digits(value, options.digits);
+        if let Some(request) = line
+            .strip_prefix("convert")
+            .filter(|rest| rest.starts_with(char::is_whitespace) || rest.is_empty())
+        {
+            let value = self.convert(request, options.angle)?;
+            let text = show(&value);
+            self.answer = Some(value);
+            return Ok(text);
+        }
         if let Some((name, expression)) = assignment(line) {
             if matches!(name, "ans" | "pi" | "e") || precise::is_function(name) {
                 return Err(Failure::ReservedName(name.into()));
@@ -293,7 +356,7 @@ fn parse_arguments(
                 options.digits = text
                     .parse()
                     .ok()
-                    .filter(|digits| (1..=precise::DISPLAY_DIGITS).contains(digits))
+                    .filter(|digits| (1..=rustcalc::format::SCIENTIFIC_DIGITS).contains(digits))
                     .ok_or_else(|| match lang {
                         Lang::English => {
                             format!("--digits takes a number from 1 to 32, not '{text}'.")
@@ -342,7 +405,7 @@ fn run() -> io::Result<bool> {
     let mut options = Options {
         lang: Lang::system(),
         angle: Angle::Degrees,
-        digits: precise::DISPLAY_DIGITS,
+        digits: rustcalc::format::SCIENTIFIC_DIGITS,
     };
     let std_output = io::stdout();
     let mut stdout = std_output.lock();
@@ -420,7 +483,7 @@ mod tests {
     const RUSSIAN: Options = Options {
         lang: Lang::Russian,
         angle: Angle::Degrees,
-        digits: precise::DISPLAY_DIGITS,
+        digits: rustcalc::format::SCIENTIFIC_DIGITS,
     };
 
     fn calculate(input: &str) -> Result<String, String> {
@@ -586,6 +649,32 @@ mod tests {
         assert_eq!(line("ans = 3"), Err(Failure::ReservedName("ans".into())));
         assert!(line("b").is_err());
         assert!(line("2 = 3").is_err());
+    }
+
+    #[test]
+    fn converts_units_by_name_or_short_form() {
+        assert_values(&[
+            ("convert 5 km mi", "3.1068559611866698480871709218166"),
+            ("convert 1 mi km", "1.609344"),
+            ("convert 100 °F °C", "37.777777777777777777777777777778"),
+            ("convert 2 + 3 kg g", "5000"),
+            ("convert 1 ГБ МБ", "1000"),
+            ("convert 1 GiB MB", "1073.741824"),
+            ("convert 36 km/h m/s", "10"),
+        ]);
+        assert_eq!(
+            calculate("convert 5 km kg"),
+            Err("«km» и «kg» измеряют разные величины.".into())
+        );
+        assert_eq!(
+            calculate("convert 5 parsec km"),
+            Err("Неизвестная единица «parsec».".into())
+        );
+        assert!(calculate("convert km mi").is_err());
+        assert!(calculate("convert").is_err());
+        let mut session = Session::default();
+        session.line("convert 1 km m", RUSSIAN).unwrap();
+        assert_eq!(session.line("ans / 2", RUSSIAN), Ok("500".into()));
     }
 
     #[test]
