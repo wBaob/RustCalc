@@ -5,6 +5,11 @@
 //!
 //! Precedence, from lowest to highest: `+ -`, `* / %`, unary `+ -`, `^`.
 //! `^` is right-associative, so `2^3^2` is `2^9` and `-2^2` is `-4`.
+//!
+//! A multiplication sign may be left out before a parenthesis, a name or a
+//! root sign, and before a number that follows a name or a parenthesis:
+//! `2x`, `2pi`, `3(1+2)`, `(1+2)(3+4)` and `x 2` multiply, while `2 3` is an
+//! error and `x2` is a name. The parser also reads `π`, `√x`, `∛x`, `x²` and `x³`.
 
 use bigdecimal::BigDecimal as D;
 use std::fmt;
@@ -101,6 +106,7 @@ impl Expr {
             pos: 0,
             syntax,
             output: Vec::new(),
+            after_number: false,
         };
         parser.expression(0, 0)?;
         parser.skip_whitespace();
@@ -138,6 +144,8 @@ struct Parser<'a> {
     pos: usize,
     syntax: Syntax,
     output: Vec<Token>,
+    /// Whether the operand just read ended with a number literal.
+    after_number: bool,
 }
 
 impl Parser<'_> {
@@ -180,17 +188,36 @@ impl Parser<'_> {
             return Err(ParseError::TooDeep);
         }
         self.operand(depth)?;
-        while let Some(op) = self.binary_operator() {
+        loop {
+            let (op, written) = match self.binary_operator() {
+                Some(op) => (op, true),
+                None if self.implied_product() => (Op::Mul, false),
+                None => break,
+            };
             let (precedence, right) = op.precedence();
             if precedence < min {
                 break;
             }
-            self.bump();
+            if written {
+                self.bump();
+            }
             let next = if right { precedence } else { precedence + 1 };
             self.expression(next, depth + 1)?;
             self.output.push(Token::Binary(op));
         }
         Ok(())
+    }
+
+    /// Whether the next operand follows without a written operator, as in
+    /// `2x` or `(1+2)(3+4)`. A number never directly follows a number.
+    fn implied_product(&mut self) -> bool {
+        self.skip_whitespace();
+        match self.peek() {
+            Some('(' | '_' | 'π' | '√' | '∛') => true,
+            Some(ch) if ch.is_ascii_alphabetic() => true,
+            Some('0'..='9' | '.') => !self.after_number,
+            _ => false,
+        }
     }
 
     fn operand(&mut self, depth: usize) -> Result<(), ParseError> {
@@ -207,17 +234,46 @@ impl Parser<'_> {
                     self.output.push(Token::Negate);
                 }
             }
+            '√' | '∛' => {
+                self.bump();
+                // A root sign takes a power, like a sign: √4^2 is √(4^2).
+                self.expression(SIGN_PRECEDENCE + 1, depth + 1)?;
+                let name = if ch == '√' { "sqrt" } else { "cbrt" };
+                self.output.push(Token::Func(name.into(), 1));
+            }
             '(' => {
                 self.bump();
                 self.expression(0, depth + 1)?;
                 self.close_paren()?;
+                self.after_number = false;
+            }
+            'π' => {
+                self.bump();
+                self.output.push(Token::Var("pi".into()));
+                self.after_number = false;
             }
             '0'..='9' | '.' => self.number()?,
             ',' if self.syntax.decimal_comma => self.number()?,
             ch if ch.is_ascii_alphabetic() || ch == '_' => self.name(depth)?,
             ch => return Err(ParseError::Unexpected(ch)),
         }
+        self.superscripts();
         Ok(())
+    }
+
+    /// Reads `²` and `³` after an operand as powers of that operand.
+    fn superscripts(&mut self) {
+        loop {
+            let exponent = match self.peek() {
+                Some('²') => 2,
+                Some('³') => 3,
+                _ => return,
+            };
+            self.bump();
+            self.output.push(Token::Number(D::from(exponent)));
+            self.output.push(Token::Binary(Op::Pow));
+            self.after_number = false;
+        }
     }
 
     fn close_paren(&mut self) -> Result<(), ParseError> {
@@ -239,12 +295,19 @@ impl Parser<'_> {
             self.bump();
         }
         let name = self.text[start..self.pos].to_owned();
+        self.after_number = false;
         self.skip_whitespace();
         if self.peek() != Some('(') {
             self.output.push(Token::Var(name));
             return Ok(());
         }
         self.bump();
+        self.skip_whitespace();
+        if self.peek() == Some(')') {
+            self.bump();
+            self.output.push(Token::Func(name, 0));
+            return Ok(());
+        }
         let mut arguments = 1;
         self.expression(0, depth + 1)?;
         loop {
@@ -264,6 +327,7 @@ impl Parser<'_> {
         }
         self.close_paren()?;
         self.output.push(Token::Func(name, arguments));
+        self.after_number = false;
         Ok(())
     }
 
@@ -306,6 +370,7 @@ impl Parser<'_> {
             .parse::<D>()
             .map_err(|_| ParseError::InvalidNumber(literal.to_owned()))?;
         self.output.push(Token::Number(value));
+        self.after_number = true;
         Ok(())
     }
 }
@@ -412,14 +477,47 @@ mod tests {
             ("2+3)", ParseError::Unexpected(')')),
             ("2**3", ParseError::Unexpected('*')),
             (".", ParseError::InvalidNumber(".".into())),
-            ("1e+", ParseError::Unexpected('e')),
-            ("2e", ParseError::Unexpected('e')),
+            ("1e+", ParseError::UnexpectedEnd),
             ("1..2", ParseError::Unexpected('.')),
-            ("2x", ParseError::Unexpected('x')),
-            ("f()", ParseError::Unexpected(')')),
+            ("2 3", ParseError::Unexpected('3')),
+            ("2.5 .5", ParseError::Unexpected('.')),
             ("f(1,)", ParseError::Unexpected(')')),
+            ("√", ParseError::UnexpectedEnd),
+            ("²", ParseError::Unexpected('²')),
         ] {
             assert_eq!(text.parse::<Expr>(), Err(error), "{text}");
+        }
+    }
+
+    #[test]
+    fn reads_implied_products_and_math_symbols() {
+        for (text, expected) in [
+            ("2x", "2 x *"),
+            ("2pi", "2 pi *"),
+            ("2π", "2 pi *"),
+            ("2e", "2 e *"),
+            ("2e3x", "2000 x *"),
+            ("3(1+2)", "3 1 2 + *"),
+            ("(1+2)(3+4)", "1 2 + 3 4 + *"),
+            ("(2)3", "2 3 *"),
+            ("x 2", "x 2 *"),
+            ("log2(8)", "8 log2/1"),
+            ("2 sqrt(4)", "2 4 sqrt/1 *"),
+            ("-2x", "2 neg x *"),
+            ("2x^2", "2 x 2 ^ *"),
+            ("1/2x", "1 2 / x *"),
+            ("√4", "4 sqrt/1"),
+            ("2√9", "2 9 sqrt/1 *"),
+            ("√4^2", "4 2 ^ sqrt/1"),
+            ("∛8", "8 cbrt/1"),
+            ("x²", "x 2 ^"),
+            ("-2²", "2 2 ^ neg"),
+            ("(1+2)³", "1 2 + 3 ^"),
+            ("2x²", "2 x 2 ^ *"),
+            ("rand()", "rand/0"),
+            ("f( )", "f/0"),
+        ] {
+            assert_eq!(rpn(text), expected, "{text}");
         }
     }
 

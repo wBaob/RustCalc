@@ -1,4 +1,4 @@
-use super::{Angle, normalize, precise};
+use super::{Angle, precise};
 use crate::locale::tr;
 use crate::modes::format_value;
 use crate::{Palette, font, rect};
@@ -741,7 +741,7 @@ fn normalize_graph(input: &str) -> String {
         Function,
         Other,
     }
-    let plain = normalize(&crate::locale::math_input(input))
+    let plain = crate::locale::math_input(input)
         .replace('≤', "<=")
         .replace('≥', ">=");
     let mut result = String::with_capacity(plain.len() + 8);
@@ -979,10 +979,7 @@ mod tests {
     }
     #[test]
     fn graph_binds_variable_and_accepts_vertical_lines() {
-        assert_eq!(
-            normalize_graph("2sin(x)+x(x+1)+2π"),
-            "2*sin(x)+x*(x+1)+2*pi"
-        );
+        assert_eq!(normalize_graph("2sin(x)+x(x+1)+2π"), "2*sin(x)+x*(x+1)+2π");
         assert_eq!(normalize_graph("xx+yy"), "x*x+y*y");
         for (input, expected) in [
             ("x sin(x)", "x*sin(x)"),
