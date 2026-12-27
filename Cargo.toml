@@ -1,6 +1,6 @@
 [package]
 name = "calculator"
-version = "2.6.3"
+version = "2.7.0"
 edition = "2024"
 rust-version = "1.88"
 description = "A graphical calculator for Windows and a command-line expression calculator"
