@@ -2,7 +2,7 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
-## Unreleased
+## [2.7.0](https://github.com/wBaob/RustCalc/releases/tag/v2.7.0)
 
 - Read implied multiplication such as `2pi` and `3(1 + 2)`, and the symbols `π`, `√`, `∛`, `²` and `³`, in every mode and in the CLI.
 - Evaluate factorials of fractions and negative fractions with the gamma function, as Windows Calculator does.
@@ -24,7 +24,6 @@ Versions below correspond to the original commits and package versions in Cargo.
 - Update eframe to 0.33, replace the unmaintained `chrono` with `jiff`, and drop the separate `getrandom` dependency.
 - Publish releases from a tag with GitHub Actions, with a ZIP, SHA-256 checksums and Scoop and winget manifests, and check dependencies for security advisories every week.
 - Replace the timing examples with `cargo bench`, and move the measurements out of the README into `docs/benchmarks.md`.
-
 - Share the calculation engines through a `rustcalc` library and replace the unmaintained `meval` parser with one that keeps decimal literals exact.
 - Evaluate command-line expressions with the decimal engine, including Scientific functions and the constants `pi` and `e`.
 - Report Programmer shifts by the word size or more as undefined, as Windows Calculator does.
