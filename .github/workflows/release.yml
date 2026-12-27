@@ -1,0 +1,63 @@
+name: Release
+
+# Pushing a tag such as v2.7.0 builds the Windows executables, checks that the
+# tag matches the version in Cargo.toml, and publishes a GitHub release with
+# the notes for that version from CHANGELOG.md.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Build and publish (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check the version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          package="$(cargo pkgid | sed 's/.*[#@]//')"
+          if [ "$version" != "$package" ]; then
+            echo "The tag says $version, but Cargo.toml says $package." >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: cargo test --locked --features gui
+      - run: cargo build --locked --release --features gui --bins
+      - name: Package
+        run: |
+          name="RustCalc-$VERSION-windows-x64"
+          mkdir -p "dist/$name"
+          cp target/release/calculator-gui.exe target/release/calculator.exe README.md LICENSE "dist/$name/"
+          (cd dist && 7z a -tzip "$name.zip" "$name" > /dev/null && rm -r "$name")
+          # The same names as earlier releases, so links to the latest one keep working.
+          cp target/release/calculator-gui.exe dist/calculator-windows-x64.exe
+          cp target/release/calculator.exe dist/calculator-cli-windows-x64.exe
+          hash="$(sha256sum "dist/$name.zip" | cut -d' ' -f1)"
+          packaging/manifests.sh "$VERSION" "$hash" manifests
+          (cd manifests && 7z a -tzip "../dist/package-manifests-$VERSION.zip" . > /dev/null)
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+      - name: Release notes
+        run: |
+          awk -v version="$VERSION" '
+            /^## / { if (found) exit; found = index($0, "[" version "]") > 0; next }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "CHANGELOG.md has no section for $VERSION." >&2
+            exit 1
+          fi
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "RustCalc $VERSION" --notes-file notes.md dist/*

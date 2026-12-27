@@ -1,4 +1,4 @@
-use chrono::{NaiveDate, Weekday};
+use jiff::civil::{Date, Weekday};
 use std::cell::Cell;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +92,6 @@ pub fn tr(text: &str) -> &str {
         "Bitwise" => "Побитовые",
         "British thermal units" => "британских тепловых единиц",
         "Bytes" => "Байт",
-        "Calculator" => "Калькулятор",
         "Cannot divide by zero" => "Деление на ноль невозможно",
         "Carats" => "карат",
         "Ceiling" => "Округление вверх",
@@ -332,7 +331,6 @@ pub fn tr(text: &str) -> &str {
         "To learn how you can contribute to RustCalc, check out the project on " => {
             "Узнайте, как принять участие в разработке RustCalc, на "
         }
-        "Calculat..." => "Калькул…",
         "Bit" => "Бит",
         _ => text,
     }
@@ -359,26 +357,26 @@ pub fn duration(count: u32, unit: &str) -> String {
 }
 
 /// A date as the calendar button shows it.
-pub fn short_date(date: NaiveDate) -> String {
+pub fn short_date(date: Date) -> String {
     if russian() {
-        date.format("%d.%m.%Y").to_string()
+        date.strftime("%d.%m.%Y").to_string()
     } else {
-        date.format("%B %-d, %Y").to_string()
+        date.strftime("%B %-d, %Y").to_string()
     }
 }
 
 /// A date with its weekday, as a calculated date shows.
-pub fn long_date(date: NaiveDate) -> String {
+pub fn long_date(date: Date) -> String {
     if russian() {
         short_date(date)
     } else {
-        date.format("%A, %B %-d, %Y").to_string()
+        date.strftime("%A, %B %-d, %Y").to_string()
     }
 }
 
 /// A local file time, as the currency rates' date shows.
-pub fn date_time(time: chrono::DateTime<chrono::Local>) -> String {
-    time.format(if russian() {
+pub fn date_time(time: &jiff::ZonedDateTime) -> String {
+    time.strftime(if russian() {
         "%d.%m.%Y %H:%M"
     } else {
         "%-m/%-d/%Y %-I:%M %p"
@@ -405,8 +403,8 @@ pub fn month_name(month0: u32) -> String {
     if russian() {
         RUSSIAN[month0 as usize % 12].to_owned()
     } else {
-        NaiveDate::from_ymd_opt(2001, month0 % 12 + 1, 1)
-            .map(|date| date.format("%B").to_string())
+        Date::new(2001, (month0 % 12 + 1) as i8, 1)
+            .map(|date| date.strftime("%B").to_string())
             .unwrap_or_default()
     }
 }
@@ -417,12 +415,12 @@ pub fn weekdays(first: Weekday) -> ([&'static str; 7], u32) {
     if russian() {
         (
             ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"],
-            first.num_days_from_monday(),
+            first.to_monday_zero_offset() as u32,
         )
     } else {
         (
             ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"],
-            first.num_days_from_sunday(),
+            first.to_sunday_zero_offset() as u32,
         )
     }
 }
@@ -439,6 +437,24 @@ pub fn math_input(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_dates_in_each_language() {
+        let date = Date::new(2024, 2, 9).unwrap();
+        let time = jiff::Timestamp::from_second(1_707_486_300)
+            .unwrap()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC);
+        Language::English.activate();
+        assert_eq!(short_date(date), "February 9, 2024");
+        assert_eq!(long_date(date), "Friday, February 9, 2024");
+        assert_eq!(date_time(&time), "2/9/2024 1:45 PM");
+        assert_eq!(month_name(11), "December");
+        assert_eq!(weekdays(date.first_of_month().weekday()).1, 4);
+        Language::Russian.activate();
+        assert_eq!(long_date(date), "09.02.2024");
+        assert_eq!(date_time(&time), "09.02.2024 13:45");
+        assert_eq!(weekdays(date.first_of_month().weekday()).1, 3);
+    }
     #[test]
     fn language_switch_preserves_calculation_and_localizes_units() {
         Language::Russian.activate();

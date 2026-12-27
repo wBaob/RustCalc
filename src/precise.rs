@@ -471,7 +471,7 @@ fn atan2(y: &D, x: &D, angle: Angle) -> Result<D, EvalError> {
 }
 
 /// A random number from 0 up to 1, with the randomness that seeds hash maps.
-fn random_unit() -> D {
+pub fn random_unit() -> D {
     use std::hash::{BuildHasher, RandomState};
     let bits = RandomState::new().hash_one(std::time::SystemTime::now());
     D::from(bits) / D::from(1u128 << 64)

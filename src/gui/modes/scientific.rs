@@ -203,7 +203,7 @@ impl Scientific {
                                         4 => self.hyperbolic = !self.hyperbolic,
                                         _ => {
                                             self.unary(&op);
-                                            ui.close_menu();
+                                            ui.close();
                                         }
                                     }
                                 }
@@ -236,17 +236,11 @@ impl Scientific {
                                 palette,
                             ) {
                                 if op == "rand" {
-                                    let mut bytes = [0; 8];
-                                    if getrandom::getrandom(&mut bytes).is_ok() {
-                                        self.load(
-                                            D::from(u64::from_le_bytes(bytes))
-                                                / D::from(1u128 << 64),
-                                        );
-                                    }
+                                    self.load(precise::random_unit());
                                 } else {
                                     self.unary(op);
                                 }
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     });

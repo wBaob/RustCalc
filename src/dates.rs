@@ -1,29 +1,34 @@
 //! Date calculation: the difference between two dates, and adding or
 //! subtracting years, months and days, as Windows Calculator does.
 
-use chrono::{Datelike, Days, Months, NaiveDate};
+use jiff::{Span, civil::Date};
 
 /// The first and last years that date calculation accepts.
-pub const YEARS: std::ops::RangeInclusive<i32> = 1601..=9999;
+pub const YEARS: std::ops::RangeInclusive<i16> = 1601..=9999;
+
+fn months(count: u32) -> Option<Span> {
+    Span::new().try_months(i64::from(count)).ok()
+}
 
 /// Adds or subtracts `[years, months, days]`. Adding goes from the largest
 /// part down; subtracting removes days first, then months, as
 /// DateCalculationEngine does when it clamps month ends.
-pub fn shift(start: NaiveDate, delta: [u32; 3], subtract: bool) -> Option<NaiveDate> {
-    let years = Months::new(delta[0].checked_mul(12)?);
-    let months = Months::new(delta[1]);
-    let days = Days::new(u64::from(delta[2]));
+pub fn shift(start: Date, delta: [u32; 3], subtract: bool) -> Option<Date> {
+    let years = months(delta[0].checked_mul(12)?)?;
+    let months = months(delta[1])?;
+    let days = Span::new().try_days(i64::from(delta[2])).ok()?;
     if subtract {
         start
-            .checked_sub_days(days)?
-            .checked_sub_months(months)?
-            .checked_sub_months(years)
+            .checked_sub(days)
+            .and_then(|date| date.checked_sub(months))
+            .and_then(|date| date.checked_sub(years))
     } else {
         start
-            .checked_add_months(years)?
-            .checked_add_months(months)?
-            .checked_add_days(days)
+            .checked_add(years)
+            .and_then(|date| date.checked_add(months))
+            .and_then(|date| date.checked_add(days))
     }
+    .ok()
     .filter(|date| YEARS.contains(&date.year()))
 }
 
@@ -40,31 +45,32 @@ pub struct Difference {
 
 /// The difference between two dates in either order, or `None` when they
 /// are the same date.
-pub fn difference(from: NaiveDate, to: NaiveDate) -> Option<Difference> {
+pub fn difference(from: Date, to: Date) -> Option<Difference> {
     if from == to {
         return None;
     }
     let (start, end) = (from.min(to), from.max(to));
+    let after = |date: Date, count: u32| date.checked_add(months(count)?).ok();
     let mut years = (end.year() - start.year()) as u32;
-    let mut pivot = start.checked_add_months(Months::new(years * 12))?;
+    let mut pivot = after(start, years * 12)?;
     if pivot > end {
         years -= 1;
-        pivot = start.checked_add_months(Months::new(years * 12))?;
+        pivot = after(start, years * 12)?;
     }
-    let mut months =
-        ((end.year() - pivot.year()) * 12 + end.month() as i32 - pivot.month() as i32) as u32;
-    let mut anchor = pivot.checked_add_months(Months::new(months))?;
+    let mut count = (i32::from(end.year() - pivot.year()) * 12 + i32::from(end.month())
+        - i32::from(pivot.month())) as u32;
+    let mut anchor = after(pivot, count)?;
     if anchor > end {
-        months -= 1;
-        anchor = pivot.checked_add_months(Months::new(months))?;
+        count -= 1;
+        anchor = after(pivot, count)?;
     }
-    let remainder = (end - anchor).num_days() as u32;
+    let remainder = (end - anchor).get_days() as u32;
     Some(Difference {
         years,
-        months,
+        months: count,
         weeks: remainder / 7,
         days: remainder % 7,
-        total_days: (end - start).num_days() as u32,
+        total_days: (end - start).get_days() as u32,
     })
 }
 
@@ -72,8 +78,8 @@ pub fn difference(from: NaiveDate, to: NaiveDate) -> Option<Difference> {
 mod tests {
     use super::*;
 
-    fn date(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    fn date(y: i16, m: i8, d: i8) -> Date {
+        Date::new(y, m, d).unwrap()
     }
 
     #[test]

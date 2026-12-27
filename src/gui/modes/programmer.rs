@@ -92,12 +92,12 @@ impl Programmer {
                             for op in [Op::And, Op::Or, Op::Xor, Op::Nand, Op::Nor] {
                                 if ui.button(op.name()).clicked() {
                                     self.choose(op);
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             }
                             if ui.button("NOT").clicked() {
                                 self.command("NOT");
-                                ui.close_menu();
+                                ui.close();
                             }
                         });
                         ui.menu_button(
@@ -110,7 +110,7 @@ impl Programmer {
                                 ] {
                                     if ui.selectable_value(&mut self.shift, op, tr(name)).clicked()
                                     {
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 }
                             },
