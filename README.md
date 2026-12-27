@@ -48,7 +48,7 @@ cargo build --locked --release --features gui --bin calculator-gui
 
 Cargo writes the desktop executable to `target/release/calculator-gui.exe`.
 
-To publish a release, set the version in `Cargo.toml`, give the `Unreleased` section of `CHANGELOG.md` that version, and push a tag such as `v2.7.1`. The release workflow then builds, tests and publishes the executables.
+To publish a release, set the version in `Cargo.toml` and give the `Unreleased` section of `CHANGELOG.md` that version. Once that is on `main`, open **Actions → Release → Run workflow** on GitHub and run it on `main`, or push a tag such as `v2.7.1`. The release workflow then builds, tests and publishes the executables and creates the tag if it doesn't exist yet. Don't create the release on the Releases page, because the workflow would then fail to publish it.
 
 The separate CLI evaluates expressions with precedence and parentheses and keeps decimal digits exact. Run `cargo run --quiet -- "(2 + 3) * 4"`, or run it without an expression to enter lines one by one.
 
