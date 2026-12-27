@@ -13,6 +13,13 @@ Versions below correspond to the original commits and package versions in Cargo.
 - Convert units in the CLI, as in `convert 5 km mi`.
 - Move the Programmer, unit, currency and date engines and all number formatting into the `rustcalc` library, with their own tests, and keep errors as values that the app translates.
 - Split the desktop app into modules for the window, widgets, fonts, platform code and each page, without `#[path]` attributes, and move its remaining Russian text into the translation table.
+- Keep the theme, window size, Standard and Scientific history and memory, and graph expressions between runs. The theme saved by earlier versions is read once.
+- Download currency rates from Frankfurter first, keep a copy for offline use, and fall back to the Windows Calculator tables. The converter opens on US dollars and the currency of the Windows region instead of tenge.
+- Mark roots, extrema, the y-intercept and intersections in Graphing with the new **Key points** setting.
+- Zoom graphs toward the pointer, always label the axes, and draw the plot in the dark theme.
+- Parse each graph expression once instead of on every frame.
+- Keep at most 100 Scientific history entries, as in Standard, and show Scientific history and memory with the display language's decimal separator.
+- Name the window buttons and resize edges for screen readers.
 
 - Share the calculation engines through a `rustcalc` library and replace the unmaintained `meval` parser with one that keeps decimal literals exact.
 - Evaluate command-line expressions with the decimal engine, including Scientific functions and the constants `pi` and `e`.

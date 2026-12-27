@@ -3,6 +3,7 @@ use crate::locale::tr;
 use crate::{Palette, Tone, caption, control, font, glyph, label, rect, semibold};
 use bigdecimal::BigDecimal as D;
 use eframe::egui::{self, Align2, Key, Pos2, Rect, Ui, Vec2};
+use rustcalc::standard::HISTORY_LIMIT;
 use rustcalc::{Angle, precise};
 
 #[derive(Default)]
@@ -21,6 +22,27 @@ pub(crate) struct Scientific {
 }
 
 impl Scientific {
+    pub(crate) fn save(&self, saved: &mut crate::state::Saved) {
+        saved.scientific_history = self
+            .history
+            .iter()
+            .map(|(expression, value)| (expression.clone(), value.to_string()))
+            .collect();
+        saved.scientific_memory = self.memory.iter().map(D::to_string).collect();
+    }
+
+    pub(crate) fn restore(&mut self, saved: &crate::state::Saved) {
+        let number = |text: &String| text.parse::<D>().ok();
+        self.history = saved
+            .scientific_history
+            .iter()
+            .filter_map(|(expression, value)| Some((expression.clone(), number(value)?)))
+            .collect();
+        let excess = self.history.len().saturating_sub(HISTORY_LIMIT);
+        self.history.drain(..excess);
+        self.memory = saved.scientific_memory.iter().filter_map(number).collect();
+    }
+
     pub(crate) fn show(&mut self, ui: &mut Ui, palette: Palette) {
         let bounds = ui.max_rect();
         let left = bounds.left();
@@ -286,15 +308,17 @@ impl Scientific {
                         let mut selected = None;
                         if memory {
                             for value in &self.memory {
-                                if ui.button(rustcalc::format::scientific(value)).clicked() {
+                                let label = crate::localized(&rustcalc::format::scientific(value));
+                                if ui.button(label).clicked() {
                                     selected = Some(value.clone());
                                 }
                             }
                         } else {
                             for (expression, value) in self.history.iter().rev() {
                                 let label = format!(
-                                    "{expression} = {}",
-                                    rustcalc::format::scientific(value)
+                                    "{} = {}",
+                                    crate::localized(expression),
+                                    crate::localized(&rustcalc::format::scientific(value))
                                 );
                                 if ui.button(label).clicked() {
                                     selected = Some(value.clone());
@@ -498,6 +522,10 @@ impl Scientific {
                 .is_none_or(|(previous, _)| previous != &expression)
         {
             self.history.push((expression, value.clone()));
+            // Keep the same number of entries as Standard.
+            if self.history.len() > HISTORY_LIMIT {
+                self.history.remove(0);
+            }
         }
         self.result = Some(result);
     }
