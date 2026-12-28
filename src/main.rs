@@ -19,7 +19,8 @@ const HELP_RU: &str = "\
 Целые числа можно писать как 0x1F, 0o17 и 0b101, а hex(255), oct(…) и bin(…)
 выводят целый результат в другой системе счисления.
 Переменные: a = 5, затем a * 2. ans — последний результат.
-Перевод единиц: convert 5 km mi, convert 100 °F °C или convert 1 ГБ МБ.
+Перевод единиц: convert 5 km mi, convert 100 °F to °C или convert 1 ГБ МБ.
+Список единиц: units. Эта справка: help.
 Введите выражение (например, (2 + 3) * 4) или «выход».
 
 Запуск: calculator [параметры] [выражение]
@@ -40,7 +41,8 @@ Factorial: 5! or fact(5). min, max, gcd and lcm take any number of arguments.
 Integers can be written as 0x1F, 0o17 and 0b101, and hex(255), oct(…) and
 bin(…) write a whole result in another base.
 Variables: a = 5, then a * 2. ans is the last result.
-Unit conversion: convert 5 km mi, convert 100 °F °C or convert 1 GB MB.
+Unit conversion: convert 5 km mi, convert 100 °F to °C or convert 1 GB MB.
+units lists the units and help shows this text.
 Enter an expression such as (2 + 3) * 4, or exit.
 
 Usage: calculator [options] [expression]
@@ -201,6 +203,120 @@ impl Failure {
     }
 }
 
+type Found = Vec<(units::Category, units::Unit)>;
+
+/// The parts of a `convert` line.
+struct ConvertRequest {
+    amount: String,
+    from: String,
+    to: String,
+    sources: Found,
+    targets: Found,
+}
+
+/// The longest run of words at the end that names a unit, and how many words
+/// come before it. At least `keep` words are left before it.
+fn last_unit(words: &[&str], keep: usize) -> Option<(usize, String, Found)> {
+    (keep..words.len()).find_map(|start| {
+        let name = words[start..].join(" ");
+        let found = units::find(&name);
+        (!found.is_empty()).then_some((start, name, found))
+    })
+}
+
+/// Reads `amount from to`, such as `5 km mi`, `100 °F to °C` or `2 fl oz mL`.
+/// The amount may be an expression, and may touch its unit, as in `5km`.
+fn read_conversion(request: &str) -> Result<ConvertRequest, Failure> {
+    let mut words: Vec<&str> = request.split_whitespace().collect();
+    // A number written against its unit, such as 5km, becomes two words.
+    for index in (0..words.len()).rev() {
+        let word = words[index];
+        if !units::find(word).is_empty() {
+            continue;
+        }
+        if let Some(split) = word
+            .find(|ch: char| ch.is_alphabetic() || ch == '°')
+            .filter(|&split| split > 0)
+        {
+            let (number, unit) = word.split_at(split);
+            if number.ends_with(|ch: char| ch.is_ascii_digit() || matches!(ch, '.' | ',' | ')'))
+                && !units::find(unit).is_empty()
+            {
+                words.splice(index..=index, [number, unit]);
+            }
+        }
+    }
+    if words.len() < 3 {
+        return Err(Failure::ConvertUsage);
+    }
+    // The amount and the source unit take at least two words.
+    let (start, to, targets) = last_unit(&words, 2)
+        .ok_or_else(|| Failure::UnknownUnit(words[words.len() - 1].into()))?;
+    words.truncate(start);
+    // "to" between the units, in either language. "in" is also inches, so it
+    // is a separator only after a unit.
+    let separator = match words.last() {
+        Some(&("to" | "в" | "->" | "=")) => true,
+        Some(&"in") => last_unit(&words[..words.len() - 1], 1).is_some(),
+        _ => false,
+    };
+    if separator && words.len() > 2 {
+        words.pop();
+    }
+    let (start, from, sources) = last_unit(&words, 1).ok_or_else(|| {
+        words
+            .last()
+            .filter(|_| words.len() > 1)
+            .map_or(Failure::ConvertUsage, |&word| {
+                Failure::UnknownUnit(word.into())
+            })
+    })?;
+    Ok(ConvertRequest {
+        amount: words[..start].join(" "),
+        from,
+        to,
+        sources,
+        targets,
+    })
+}
+
+/// The units of every converter page by short form, for the `units` command.
+fn unit_list(lang: Lang) -> String {
+    use units::Category;
+    let lines: Vec<String> = Category::ALL
+        .into_iter()
+        .map(|category| {
+            let title = match category {
+                Category::Volume => lang.pick("Volume", "Объём"),
+                Category::Length => lang.pick("Length", "Длина"),
+                Category::Weight => lang.pick("Weight", "Вес и масса"),
+                Category::Temperature => lang.pick("Temperature", "Температура"),
+                Category::Energy => lang.pick("Energy", "Энергия"),
+                Category::Area => lang.pick("Area", "Площадь"),
+                Category::Speed => lang.pick("Speed", "Скорость"),
+                Category::Time => lang.pick("Time", "Время"),
+                Category::Power => lang.pick("Power", "Мощность"),
+                Category::Data => lang.pick("Data", "Данные"),
+                Category::Pressure => lang.pick("Pressure", "Давление"),
+                Category::Angle => lang.pick("Angle", "Угол"),
+            };
+            let short: Vec<&str> = category
+                .units()
+                .iter()
+                .map(|unit| {
+                    let (english, russian) = unit.abbreviations();
+                    match lang {
+                        Lang::English => english,
+                        Lang::Russian => russian,
+                    }
+                })
+                .collect();
+            format!("{title}: {}", short.join(", "))
+        })
+        .collect();
+    lines.join("\n")
+}
+
 /// Variables and the last result, kept between lines.
 #[derive(Default)]
 struct Session {
@@ -251,23 +367,13 @@ impl Session {
 
     /// Converts `amount from to`, where the amount may be an expression.
     fn convert(&mut self, request: &str, angle: Angle) -> Result<D, Failure> {
-        let mut words = request.split_whitespace().rev();
-        let (Some(to), Some(from)) = (words.next(), words.next()) else {
-            return Err(Failure::ConvertUsage);
-        };
-        let amount = words.rev().collect::<Vec<_>>().join(" ");
-        if amount.is_empty() {
-            return Err(Failure::ConvertUsage);
-        }
-        let lookup = |name: &str| {
-            let found = units::find(name);
-            if found.is_empty() {
-                Err(Failure::UnknownUnit(name.into()))
-            } else {
-                Ok(found)
-            }
-        };
-        let (sources, targets) = (lookup(from)?, lookup(to)?);
+        let ConvertRequest {
+            amount,
+            from,
+            to,
+            sources,
+            targets,
+        } = read_conversion(request)?;
         let (source, target) = sources
             .iter()
             .find_map(|&(category, source)| {
@@ -276,7 +382,7 @@ impl Session {
                     .find(|(other, _)| *other == category)
                     .map(|&(_, target)| (source, target))
             })
-            .ok_or_else(|| Failure::IncompatibleUnits(from.into(), to.into()))?;
+            .ok_or_else(|| Failure::IncompatibleUnits(from, to))?;
         let value = self.evaluate(&amount, angle)?;
         Ok(source.convert(&value, target))
     }
@@ -295,6 +401,7 @@ impl Session {
         }
         if let Some((name, radix, prefix, expression)) = radix_output(line) {
             let value = self.evaluate(expression, options.angle)?;
+            let value = precise::settle(value.clone(), value.fractional_digit_count() > 0);
             let (whole, scale) = value.normalized().into_bigint_and_exponent();
             if scale > 0 {
                 return Err(Failure::NotWhole(name));
@@ -373,6 +480,10 @@ fn parse_arguments(
                 })
         };
         match flag {
+            // Everything after -- is the expression.
+            "--" => {
+                words.extend(arguments.by_ref().map(|a| a.to_string_lossy().into_owned()));
+            }
             "-h" | "--help" => return Ok(Request::Help),
             "-V" | "--version" => return Ok(Request::Version),
             "--deg" => options.angle = Angle::Degrees,
@@ -442,6 +553,15 @@ fn report(
     }
 }
 
+/// The text of the `help` and `units` commands, if `line` is one of them.
+fn command(line: &str, lang: Lang) -> Option<String> {
+    match line.trim() {
+        "help" | "?" | "помощь" | "справка" => Some(lang.pick(HELP_EN, HELP_RU).to_owned()),
+        "units" | "единицы" => Some(unit_list(lang)),
+        _ => None,
+    }
+}
+
 fn run() -> io::Result<bool> {
     let mut options = Options {
         lang: Lang::system(),
@@ -472,6 +592,10 @@ fn run() -> io::Result<bool> {
     };
     let mut session = Session::default();
     if !expression.is_empty() {
+        if let Some(text) = command(&expression, options.lang) {
+            writeln!(stdout, "{text}")?;
+            return Ok(true);
+        }
         return report(&mut session, &expression, options, &mut stdout);
     }
 
@@ -482,24 +606,30 @@ fn run() -> io::Result<bool> {
     }
     let mut succeeded = true;
     let mut input = stdin.lock();
-    let mut line = String::new();
+    let mut line = Vec::new();
     loop {
         if interactive {
             write!(stdout, "> ")?;
             stdout.flush()?;
         }
         line.clear();
-        if input.read_line(&mut line)? == 0 {
+        if input.read_until(b'\n', &mut line)? == 0 {
             break;
         }
         if line.capacity() > 64 * 1024 && line.len() <= 4096 {
             line.shrink_to(4096);
         }
-        let expression = line.trim();
+        // A line in another encoding shows as an error, not as the end.
+        let text = String::from_utf8_lossy(&line);
+        // Windows PowerShell starts piped text with a byte order mark.
+        let expression = text.trim().trim_start_matches('\u{feff}').trim();
         match expression {
             "" => continue,
             "exit" | "quit" | "выход" => break,
-            _ => succeeded &= report(&mut session, expression, options, &mut stdout)?,
+            _ => match command(expression, options.lang) {
+                Some(text) => writeln!(stdout, "{text}")?,
+                None => succeeded &= report(&mut session, expression, options, &mut stdout)?,
+            },
         }
     }
     Ok(interactive || succeeded)
@@ -725,11 +855,32 @@ mod tests {
             calculate("convert 5 parsec km"),
             Err("Неизвестная единица «parsec».".into())
         );
+        assert_values(&[
+            ("convert 5 km to mi", "3.1068559611866698480871709218166"),
+            ("convert 5km mi", "3.1068559611866698480871709218166"),
+            ("convert 12 in in cm", "30.48"),
+            ("convert 5 in cm", "12.7"),
+            ("convert 1 ft in in", "12"),
+            ("convert 1 gal (US) L", "3.785411784"),
+            ("convert 1 gal L", "3.785411784"),
+            ("convert 2 fl oz mL", "59.147059125"),
+            ("convert 1 kilometer meter", "1000"),
+            ("convert 1 mile в km", "1.609344"),
+            ("convert 1 ТБ ГБ", "1000"),
+            ("convert (1 + 1) kg lb", "4.4092452436975516144594760269005"),
+        ]);
         assert!(calculate("convert km mi").is_err());
         assert!(calculate("convert").is_err());
         let mut session = Session::default();
         session.line("convert 1 km m", RUSSIAN).unwrap();
         assert_eq!(session.line("ans / 2", RUSSIAN), Ok("500".into()));
+    }
+
+    #[test]
+    fn answers_help_and_lists_units() {
+        assert!(command("help", Lang::English).unwrap().contains("Usage"));
+        assert!(command("единицы", Lang::Russian).unwrap().contains("мм рт. ст."));
+        assert_eq!(command("2+2", Lang::English), None);
     }
 
     #[test]
@@ -754,6 +905,7 @@ mod tests {
         assert!(parse(&["--digits", "40"]).0.is_err());
         assert!(parse(&["--digits"]).0.is_err());
         assert!(parse(&["--lang", "de"]).0.is_err());
+        assert_eq!(parse(&["--", "-5"]).0, Ok(Request::Run("-5".into())));
         assert!(parse(&["--nope"]).0.is_err());
     }
 
