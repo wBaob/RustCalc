@@ -59,7 +59,7 @@ impl Scientific {
                 rect(left, top - 1., width - 9., 20.),
                 &format!(
                     "{}{}",
-                    self.expression,
+                    crate::decimal(&tidy(&self.expression)),
                     if self.evaluated { " =" } else { "" }
                 ),
                 font(14.),
@@ -292,7 +292,7 @@ impl Scientific {
                         for (expression, value) in self.history.iter().rev() {
                             let label = format!(
                                 "{} = {}",
-                                crate::localized(expression),
+                                crate::localized(&tidy(expression)),
                                 crate::localized(&rustcalc::format::scientific(value))
                             );
                             if ui.button(label).clicked() {
@@ -735,6 +735,42 @@ fn literal(value: &D) -> String {
     }
 }
 
+/// The expression as the display shows it, with long numbers, such as
+/// earlier results, rounded to the 32 digits that results show.
+fn tidy(expression: &str) -> String {
+    let decimal = |c: char| c == '.' || (c == ',' && russian());
+    let mut shown = String::with_capacity(expression.len());
+    let mut rest = expression;
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        shown.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let mut end = rest
+            .find(|c: char| !c.is_ascii_digit() && !decimal(c))
+            .unwrap_or(rest.len());
+        // An exponent belongs to its number.
+        let tail = rest[end..].as_bytes();
+        if matches!(tail.first(), Some(b'e' | b'E')) {
+            let sign = usize::from(matches!(tail.get(1), Some(b'+' | b'-')));
+            let digits = tail[1 + sign..]
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+            if digits > 0 {
+                end += 1 + sign + digits;
+            }
+        }
+        let number = &rest[..end];
+        let long = number.bytes().filter(u8::is_ascii_digit).count() > 34;
+        match number.replace(',', ".").parse::<D>() {
+            Ok(value) if long => shown.push_str(&rustcalc::format::scientific(&value)),
+            _ => shown.push_str(number),
+        }
+        rest = &rest[end..];
+    }
+    shown.push_str(rest);
+    shown
+}
+
 /// Where the last operand of an expression starts: after the last operator or
 /// open bracket outside brackets. A minus sign that negates belongs to its
 /// operand, as does the sign of an exponent.
@@ -902,6 +938,16 @@ mod tests {
         assert_eq!(press("2 × 3 ± x² ="), "18");
         // A result of more digits than the old limit can be used again.
         assert_eq!(press("1 0 0 0 n! = ÷ 9 9 9 n! ="), "1000");
+    }
+
+    #[test]
+    fn shows_long_numbers_rounded() {
+        assert_eq!(tidy("2+3"), "2+3");
+        assert_eq!(
+            tidy("1024.4999999999999999999999999999999999999999999999999999999999998^10"),
+            "1024.5^10"
+        );
+        assert_eq!(tidy("sin(1e-40)*5e2"), "sin(1e-40)*5e2");
     }
 
     #[test]
