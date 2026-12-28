@@ -250,8 +250,8 @@ fn read_conversion(request: &str) -> Result<ConvertRequest, Failure> {
         return Err(Failure::ConvertUsage);
     }
     // The amount and the source unit take at least two words.
-    let (start, to, targets) = last_unit(&words, 2)
-        .ok_or_else(|| Failure::UnknownUnit(words[words.len() - 1].into()))?;
+    let (start, to, targets) =
+        last_unit(&words, 2).ok_or_else(|| Failure::UnknownUnit(words[words.len() - 1].into()))?;
     words.truncate(start);
     // "to" between the units, in either language. "in" is also inches, so it
     // is a separator only after a unit.
@@ -556,7 +556,9 @@ fn report(
 /// The text of the `help` and `units` commands, if `line` is one of them.
 fn command(line: &str, lang: Lang) -> Option<String> {
     match line.trim() {
-        "help" | "?" | "помощь" | "справка" => Some(lang.pick(HELP_EN, HELP_RU).to_owned()),
+        "help" | "?" | "помощь" | "справка" => {
+            Some(lang.pick(HELP_EN, HELP_RU).to_owned())
+        }
         "units" | "единицы" => Some(unit_list(lang)),
         _ => None,
     }
@@ -879,7 +881,11 @@ mod tests {
     #[test]
     fn answers_help_and_lists_units() {
         assert!(command("help", Lang::English).unwrap().contains("Usage"));
-        assert!(command("единицы", Lang::Russian).unwrap().contains("мм рт. ст."));
+        assert!(
+            command("единицы", Lang::Russian)
+                .unwrap()
+                .contains("мм рт. ст.")
+        );
         assert_eq!(command("2+2", Lang::English), None);
     }
 

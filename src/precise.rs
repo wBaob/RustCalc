@@ -261,8 +261,9 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalErr
         } else {
             p
         };
-        let parse =
-            |v: &D, c: &mut Consts| F::parse(&v.to_string(), Radix::Dec, p, RoundingMode::ToEven, c);
+        let parse = |v: &D, c: &mut Consts| {
+            F::parse(&v.to_string(), Radix::Dec, p, RoundingMode::ToEven, c)
+        };
         let x = parse(a, c);
         let one = F::from_u64(1, p);
         let inv = |y: &F| one.div(y, p, r);
@@ -710,9 +711,13 @@ pub fn compute(text: &str, angle: Angle) -> Result<D, EvalError> {
         return Err(EvalError::InvalidExpression);
     }
     let expr = Expr::parse(text, Syntax::default()).map_err(|_| EvalError::InvalidExpression)?;
-    run(&expr, angle, |_| None, &mut Vec::new(), |number| {
-        number.digits() >= ROUNDED_SCALE as u64 && number.fractional_digit_count() > 0
-    })
+    run(
+        &expr,
+        angle,
+        |_| None,
+        &mut Vec::new(),
+        |number| number.digits() >= ROUNDED_SCALE as u64 && number.fractional_digit_count() > 0,
+    )
 }
 
 /// Evaluates a parsed expression. Graphs pass `x` and `y` and reuse `stack`
@@ -774,10 +779,7 @@ fn whole_power(base: &D, n: i32) -> (D, bool) {
     let exponent = n.unsigned_abs();
     if n >= 0 && base.digits().saturating_mul(u64::from(exponent)) <= MAX_DIGITS {
         let (digits, scale) = base.as_bigint_and_exponent();
-        return (
-            D::new(digits.pow(exponent), scale * i64::from(n)),
-            false,
-        );
+        return (D::new(digits.pow(exponent), scale * i64::from(n)), false);
     }
     (base.powi(i64::from(n)), true)
 }
@@ -933,11 +935,7 @@ fn run(
                 for _ in 0..*arguments {
                     let (value, rounded) = pop(stack, &mut rounded)?;
                     inexact |= rounded;
-                    values.push(if whole {
-                        settle(value, rounded)
-                    } else {
-                        value
-                    });
+                    values.push(if whole { settle(value, rounded) } else { value });
                 }
                 values.reverse();
                 let value = match values.as_slice() {

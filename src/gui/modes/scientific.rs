@@ -559,9 +559,7 @@ impl Scientific {
         }
         self.evaluated = false;
         let operand = &self.expression[last_operand(&self.expression)..];
-        let number = self
-            .last_name()
-            .starts_with(|c: char| c.is_ascii_digit())
+        let number = self.last_name().starts_with(|c: char| c.is_ascii_digit())
             && !operand.contains(['e', 'E']);
         if self.expression.is_empty() {
             self.push("0e");
@@ -785,8 +783,8 @@ fn last_operand(expression: &str) -> usize {
             ',' if depth == 0 && !russian() => return index + 1,
             '+' | '-' | '*' | '/' | '^' | '%' if depth == 0 => {
                 let before = &expression[..index];
-                let binary = before
-                    .ends_with(|c: char| c.is_alphanumeric() || ").,!²³".contains(c));
+                let binary =
+                    before.ends_with(|c: char| c.is_alphanumeric() || ").,!²³".contains(c));
                 let exponent = before.strip_suffix(['e', 'E']).is_some_and(|number| {
                     number
                         .trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ',')

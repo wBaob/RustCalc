@@ -338,7 +338,11 @@ impl App {
         if !self.pinned {
             // A long title, such as the Russian one of Graphing, shrinks to
             // leave room for the page's buttons on its right.
-            let buttons = if self.page == Page::Graphing { 82.0 } else { 0.0 };
+            let buttons = if self.page == Page::Graphing {
+                82.0
+            } else {
+                0.0
+            };
             let room = right - left - 54.0 - buttons;
             let title = tr(self.page.title()).to_owned();
             let width = ui
@@ -563,7 +567,7 @@ impl App {
                                     let title = format!(
                                         "{}\n{}",
                                         localized(&item.expression),
-                                        localized(&rustcalc::format::standard(&item.result))
+                                        group_number(&rustcalc::format::standard(&item.result))
                                     );
                                     if ui
                                         .add_sized(
@@ -583,7 +587,7 @@ impl App {
                                         .add_sized(
                                             [ui.available_width(), 43.0],
                                             egui::Button::new(
-                                                RichText::new(localized(
+                                                RichText::new(group_number(
                                                     &rustcalc::format::standard(&item),
                                                 ))
                                                 .size(23.0),

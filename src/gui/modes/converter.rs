@@ -36,13 +36,7 @@ impl Default for Conversion {
 }
 
 impl Conversion {
-    pub(super) fn show(
-        &mut self,
-        kind: Converter,
-        ui: &mut Ui,
-        palette: Palette,
-        typing: bool,
-    ) {
+    pub(super) fn show(&mut self, kind: Converter, ui: &mut Ui, palette: Palette, typing: bool) {
         if self.kind != kind {
             self.kind = kind;
             self.reverse = false;
@@ -291,7 +285,11 @@ impl Conversion {
             "Couldn't update rates".to_owned()
         } else if self.currency.offline {
             let date = self.currency.rate_date(self.source, self.target);
-            format!("{} {}", tr("Offline. Rates as of"), date.unwrap_or_default())
+            format!(
+                "{} {}",
+                tr("Offline. Rates as of"),
+                date.unwrap_or_default()
+            )
         } else {
             self.currency
                 .rate_date(self.source, self.target)

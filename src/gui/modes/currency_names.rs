@@ -3,7 +3,9 @@
 
 /// The name of the currency with `code`, if it is in the table.
 pub(super) fn name(code: &str, russian: bool) -> Option<&'static str> {
-    let at = NAMES.binary_search_by(|(other, ..)| (*other).cmp(code)).ok()?;
+    let at = NAMES
+        .binary_search_by(|(other, ..)| (*other).cmp(code))
+        .ok()?;
     let (_, english, translated) = NAMES[at];
     Some(if russian { translated } else { english })
 }
@@ -41,13 +43,21 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("AFN", "Afghanistan - Afghani", "Афганистан - Афгани"),
     ("ALL", "Albania - Lek", "Албания - Лек"),
     ("AMD", "Armenia - Dram", "Армения - Драм"),
-    ("ANG", "Netherlands Antilles - Guilder", "Нидерландские Антилы - Гульден"),
+    (
+        "ANG",
+        "Netherlands Antilles - Guilder",
+        "Нидерландские Антилы - Гульден",
+    ),
     ("AOA", "Angola - Kwanza", "Ангола - Кванза"),
     ("ARS", "Argentina - Peso", "Аргентина - Песо"),
     ("AUD", "Australia - Dollar", "Австралия - Доллар"),
     ("AWG", "Aruba - Florin", "Аруба - Флорин"),
     ("AZN", "Azerbaijan - Manat", "Азербайджан - Манат"),
-    ("BAM", "Bosnia and Herzegovina - Convertible Mark", "Босния и Герцеговина - Марка"),
+    (
+        "BAM",
+        "Bosnia and Herzegovina - Convertible Mark",
+        "Босния и Герцеговина - Марка",
+    ),
     ("BBD", "Barbados - Dollar", "Барбадос - Доллар"),
     ("BDT", "Bangladesh - Taka", "Бангладеш - Така"),
     ("BGN", "Bulgaria - Lev", "Болгария - Лев"),
@@ -65,7 +75,11 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("CAD", "Canada - Dollar", "Канада - Доллар"),
     ("CDF", "DR Congo - Franc", "ДР Конго - Франк"),
     ("CHF", "Switzerland - Franc", "Швейцария - Франк"),
-    ("CLF", "Chile - Unidad de Fomento", "Чили - Расчётная единица"),
+    (
+        "CLF",
+        "Chile - Unidad de Fomento",
+        "Чили - Расчётная единица",
+    ),
     ("CLP", "Chile - Peso", "Чили - Песо"),
     ("CNH", "China - Offshore Yuan", "Китай - Офшорный юань"),
     ("CNY", "China - Yuan", "Китай - Юань"),
@@ -83,7 +97,11 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("ETB", "Ethiopia - Birr", "Эфиопия - Быр"),
     ("EUR", "Euro Area - Euro", "Еврозона - Евро"),
     ("FJD", "Fiji - Dollar", "Фиджи - Доллар"),
-    ("FKP", "Falkland Islands - Pound", "Фолклендские острова - Фунт"),
+    (
+        "FKP",
+        "Falkland Islands - Pound",
+        "Фолклендские острова - Фунт",
+    ),
     ("GBP", "United Kingdom - Pound", "Великобритания - Фунт"),
     ("GEL", "Georgia - Lari", "Грузия - Лари"),
     ("GGP", "Guernsey - Pound", "Гернси - Фунт"),
@@ -116,7 +134,11 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("KPW", "North Korea - Won", "КНДР - Вона"),
     ("KRW", "South Korea - Won", "Южная Корея - Вона"),
     ("KWD", "Kuwait - Dinar", "Кувейт - Динар"),
-    ("KYD", "Cayman Islands - Dollar", "Каймановы острова - Доллар"),
+    (
+        "KYD",
+        "Cayman Islands - Dollar",
+        "Каймановы острова - Доллар",
+    ),
     ("KZT", "Kazakhstan - Tenge", "Казахстан - Тенге"),
     ("LAK", "Laos - Kip", "Лаос - Кип"),
     ("LBP", "Lebanon - Pound", "Ливан - Фунт"),
@@ -127,7 +149,11 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("MAD", "Morocco - Dirham", "Марокко - Дирхам"),
     ("MDL", "Moldova - Leu", "Молдавия - Лей"),
     ("MGA", "Madagascar - Ariary", "Мадагаскар - Ариари"),
-    ("MKD", "North Macedonia - Denar", "Северная Македония - Денар"),
+    (
+        "MKD",
+        "North Macedonia - Denar",
+        "Северная Македония - Денар",
+    ),
     ("MMK", "Myanmar - Kyat", "Мьянма - Кьят"),
     ("MNT", "Mongolia - Tugrik", "Монголия - Тугрик"),
     ("MOP", "Macao - Pataca", "Макао - Патака"),
@@ -147,7 +173,11 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("OMR", "Oman - Rial", "Оман - Риал"),
     ("PAB", "Panama - Balboa", "Панама - Бальбоа"),
     ("PEN", "Peru - Sol", "Перу - Соль"),
-    ("PGK", "Papua New Guinea - Kina", "Папуа - Новая Гвинея - Кина"),
+    (
+        "PGK",
+        "Papua New Guinea - Kina",
+        "Папуа - Новая Гвинея - Кина",
+    ),
     ("PHP", "Philippines - Peso", "Филиппины - Песо"),
     ("PKR", "Pakistan - Rupee", "Пакистан - Рупия"),
     ("PLN", "Poland - Zloty", "Польша - Злотый"),
@@ -158,7 +188,11 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("RUB", "Russia - Ruble", "Россия - Рубль"),
     ("RWF", "Rwanda - Franc", "Руанда - Франк"),
     ("SAR", "Saudi Arabia - Riyal", "Саудовская Аравия - Риял"),
-    ("SBD", "Solomon Islands - Dollar", "Соломоновы Острова - Доллар"),
+    (
+        "SBD",
+        "Solomon Islands - Dollar",
+        "Соломоновы Острова - Доллар",
+    ),
     ("SCR", "Seychelles - Rupee", "Сейшелы - Рупия"),
     ("SDG", "Sudan - Pound", "Судан - Фунт"),
     ("SEK", "Sweden - Krona", "Швеция - Крона"),
@@ -168,7 +202,11 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("SOS", "Somalia - Shilling", "Сомали - Шиллинг"),
     ("SRD", "Suriname - Dollar", "Суринам - Доллар"),
     ("SSP", "South Sudan - Pound", "Южный Судан - Фунт"),
-    ("STN", "Sao Tome and Principe - Dobra", "Сан-Томе и Принсипи - Добра"),
+    (
+        "STN",
+        "Sao Tome and Principe - Dobra",
+        "Сан-Томе и Принсипи - Добра",
+    ),
     ("SVC", "El Salvador - Colon", "Сальвадор - Колон"),
     ("SYP", "Syria - Pound", "Сирия - Фунт"),
     ("SZL", "Eswatini - Lilangeni", "Эсватини - Лилангени"),
@@ -178,7 +216,11 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("TND", "Tunisia - Dinar", "Тунис - Динар"),
     ("TOP", "Tonga - Paanga", "Тонга - Паанга"),
     ("TRY", "Turkey - Lira", "Турция - Лира"),
-    ("TTD", "Trinidad and Tobago - Dollar", "Тринидад и Тобаго - Доллар"),
+    (
+        "TTD",
+        "Trinidad and Tobago - Dollar",
+        "Тринидад и Тобаго - Доллар",
+    ),
     ("TWD", "Taiwan - Dollar", "Тайвань - Доллар"),
     ("TZS", "Tanzania - Shilling", "Танзания - Шиллинг"),
     ("UAH", "Ukraine - Hryvnia", "Украина - Гривна"),
@@ -190,15 +232,39 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("VND", "Vietnam - Dong", "Вьетнам - Донг"),
     ("VUV", "Vanuatu - Vatu", "Вануату - Вату"),
     ("WST", "Samoa - Tala", "Самоа - Тала"),
-    ("XAF", "Central Africa - CFA Franc", "Центральная Африка - Франк КФА"),
+    (
+        "XAF",
+        "Central Africa - CFA Franc",
+        "Центральная Африка - Франк КФА",
+    ),
     ("XAG", "Silver - Troy Ounce", "Серебро - Тройская унция"),
     ("XAU", "Gold - Troy Ounce", "Золото - Тройская унция"),
-    ("XCD", "East Caribbean - Dollar", "Восточные Карибы - Доллар"),
-    ("XCG", "Curaçao and Sint Maarten - Guilder", "Кюрасао и Синт-Мартен - Гульден"),
-    ("XDR", "IMF - Special Drawing Rights", "МВФ - Права заимствования"),
-    ("XOF", "West Africa - CFA Franc", "Западная Африка - Франк КФА"),
+    (
+        "XCD",
+        "East Caribbean - Dollar",
+        "Восточные Карибы - Доллар",
+    ),
+    (
+        "XCG",
+        "Curaçao and Sint Maarten - Guilder",
+        "Кюрасао и Синт-Мартен - Гульден",
+    ),
+    (
+        "XDR",
+        "IMF - Special Drawing Rights",
+        "МВФ - Права заимствования",
+    ),
+    (
+        "XOF",
+        "West Africa - CFA Franc",
+        "Западная Африка - Франк КФА",
+    ),
     ("XPD", "Palladium - Troy Ounce", "Палладий - Тройская унция"),
-    ("XPF", "French Pacific - CFP Franc", "Французская Полинезия - Франк КФП"),
+    (
+        "XPF",
+        "French Pacific - CFP Franc",
+        "Французская Полинезия - Франк КФП",
+    ),
     ("XPT", "Platinum - Troy Ounce", "Платина - Тройская унция"),
     ("YER", "Yemen - Rial", "Йемен - Риал"),
     ("ZAR", "South Africa - Rand", "ЮАР - Рэнд"),

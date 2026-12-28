@@ -162,7 +162,9 @@ pub fn converted(n: &D, input: &str) -> String {
         return "0".into();
     }
     if !(-14..15).contains(&magnitude(n)) {
-        return format!("{n:.6e}");
+        // Seven significant digits, written as other modes write exponents.
+        let rounded = round_significant(n, 7);
+        return with_exponent(&rounded);
     }
     let input = if input.contains('.') {
         input.trim_end_matches('0')
@@ -257,6 +259,8 @@ mod tests {
         assert_eq!(converted(&d("0.017453292519943295"), "1"), "0.017453");
         assert_eq!(converted(&(D::from(1) / 3), "1"), "0.333333");
         assert_eq!(converted(&d("1.23456789"), "1.23456789"), "1.23456789");
+        assert_eq!(converted(&d("123456789012345678"), "1"), "1.234568e+17");
+        assert_eq!(converted(&d("1e20"), "1"), "1e+20");
         assert_eq!(currency(&d("1234.5678"), "USD"), "1234.57");
         assert_eq!(currency(&d("1234.5678"), "JPY"), "1235");
         assert_eq!(currency(&d("0.000123456"), "EUR"), "0.00012346");

@@ -75,18 +75,15 @@ impl Program {
                 Token::Number(n) => {
                     let value = n.to_f64().filter(|v| v.is_finite())?;
                     // Small whole numbers are exact in binary.
-                    let exact = value.fract() == 0.0
-                        && value.abs() < 9e15
-                        && n.is_integer();
+                    let exact = value.fract() == 0.0 && value.abs() < 9e15 && n.is_integer();
                     Step::Constant(value, if exact { 0.0 } else { value.abs() * EPSILON })
                 }
                 Token::Var(name) => match name.as_str() {
                     "x" => Step::X,
                     "y" => Step::Y,
-                    "pi" | "Pi" | "PI" => Step::Constant(
-                        std::f64::consts::PI,
-                        std::f64::consts::PI * EPSILON,
-                    ),
+                    "pi" | "Pi" | "PI" => {
+                        Step::Constant(std::f64::consts::PI, std::f64::consts::PI * EPSILON)
+                    }
                     "e" => Step::Constant(std::f64::consts::E, std::f64::consts::E * EPSILON),
                     _ => return None,
                 },
@@ -186,7 +183,10 @@ fn binary(op: Op, Bounded(a, ea): Bounded, Bounded(b, eb): Bounded) -> Option<Bo
     Some(match op {
         Op::Add => Bounded(a + b, ea + eb + rounded(a + b)),
         Op::Sub => Bounded(a - b, ea + eb + rounded(a - b)),
-        Op::Mul => Bounded(a * b, a.abs() * eb + b.abs() * ea + ea * eb + rounded(a * b)),
+        Op::Mul => Bounded(
+            a * b,
+            a.abs() * eb + b.abs() * ea + ea * eb + rounded(a * b),
+        ),
         Op::Div => {
             // A divisor that may be 0 is the decimal engine's to judge.
             if b.abs() <= 2.0 * eb {
@@ -252,9 +252,7 @@ fn unary(f: Function, Bounded(a, ea): Bounded, angle: Angle) -> Option<Bounded> 
     let radians = a * turn;
     let radians_error = ea * turn + rounded(radians);
     // Jumps of floor and its kin, which the error must not straddle.
-    let step = |g: fn(f64) -> f64| {
-        (g(a - ea) == g(a + ea)).then(|| Bounded(g(a), 0.0))
-    };
+    let step = |g: fn(f64) -> f64| (g(a - ea) == g(a + ea)).then(|| Bounded(g(a), 0.0));
     let inverse = |v: f64| {
         let v = v / turn;
         Some(Bounded(v, rounded(v)))
@@ -401,9 +399,36 @@ mod tests {
     #[test]
     fn agrees_with_the_decimal_engine_wherever_it_answers() {
         let points = [
-            -100.0, -10.0, -4.0, -3.0, -2.5, -2.0, -1.0, -0.5, -0.1, -1e-9, 0.0, 1e-9, 0.1, 0.3,
-            0.5, 1.0, 1.5, 2.0, 2.999999999999, 3.0, 3.000000000001, 4.0, 7.7, 10.0, 31.4159,
-            90.0, 180.0, 1000.0, 1e8, 1e17,
+            -100.0,
+            -10.0,
+            -4.0,
+            -3.0,
+            -2.5,
+            -2.0,
+            -1.0,
+            -0.5,
+            -0.1,
+            -1e-9,
+            0.0,
+            1e-9,
+            0.1,
+            0.3,
+            0.5,
+            1.0,
+            1.5,
+            2.0,
+            2.999999999999,
+            3.0,
+            3.000000000001,
+            4.0,
+            7.7,
+            10.0,
+            31.4159,
+            90.0,
+            180.0,
+            1000.0,
+            1e8,
+            1e17,
         ];
         let mut stack = Vec::new();
         let (mut answered, mut asked) = (0u32, 0u32);
@@ -451,12 +476,18 @@ mod tests {
     fn leaves_what_it_cannot_promise_to_the_decimal_engine() {
         let mut stack = Vec::new();
         let at = |text: &str, x: f64, stack: &mut Vec<(f64, f64)>| {
-            Program::new(&text.parse().unwrap())
-                .unwrap()
-                .evaluate(Angle::Radians, Some(x), None, stack)
+            Program::new(&text.parse().unwrap()).unwrap().evaluate(
+                Angle::Radians,
+                Some(x),
+                None,
+                stack,
+            )
         };
         // Cancellation, an uncertain sign, a pole and a jump.
-        assert_eq!(at("9007199254740993+x-9007199254740992", 2.0, &mut stack), None);
+        assert_eq!(
+            at("9007199254740993+x-9007199254740992", 2.0, &mut stack),
+            None
+        );
         assert_eq!(at("sin(x)", std::f64::consts::PI, &mut stack), None);
         assert_eq!(at("1/x", 0.0, &mut stack), None);
         assert_eq!(at("floor(x/3*3)", 1.0, &mut stack), None);
