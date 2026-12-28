@@ -20,7 +20,10 @@ pub(crate) fn configure_fonts(ctx: &Context) {
     for (filename, label) in [
         ("segoeui.ttf", "segoe-ui"),
         ("seguisb.ttf", "segoe-semibold"),
+        // Windows 11's icons, then Windows 10's, which has no SegoeIcons.ttf.
+        // The menu and window buttons use glyphs from these.
         ("SegoeIcons.ttf", "segoe-icons"),
+        ("segmdl2.ttf", "segoe-mdl2"),
     ] {
         if let Some(data) = crate::platform::system_font(filename) {
             fonts
@@ -42,8 +45,11 @@ pub(crate) fn configure_fonts(ctx: &Context) {
         .insert(FontFamily::Name("Light".into()), light);
     let bold = family("segoe-semibold");
     let mut icons = vec!["calculator-icons".to_owned()];
-    if fonts.font_data.contains_key("segoe-icons") {
-        icons.push("segoe-icons".to_owned());
+    for name in ["segoe-icons", "segoe-mdl2"] {
+        if fonts.font_data.contains_key(name) {
+            icons.push(name.to_owned());
+            break;
+        }
     }
     proportional.extend(icons.iter().cloned());
     fonts

@@ -1,5 +1,6 @@
 //! What the calculator keeps between runs: the theme, the window size, the
-//! Standard and Scientific history and memory, and the graph's equations.
+//! open page and its settings, the Standard and Scientific history and memory,
+//! and the graph's equations.
 //! It lives in `%LOCALAPPDATA%\RustCalc\state.json`.
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,16 @@ pub(crate) struct Saved {
     /// `light`, `dark` or `system`.
     pub(crate) theme: String,
     pub(crate) window: Option<[f32; 2]>,
+    /// The page that was open, as [`crate::Page::key`] names it.
+    pub(crate) page: String,
+    /// The angle units of Scientific and Graphing: `DEG`, `RAD` or `GRAD`.
+    pub(crate) scientific_angle: String,
+    pub(crate) graph_angle: String,
+    pub(crate) graph_grid: Option<bool>,
+    pub(crate) graph_key_points: bool,
+    /// Programmer's base and word size.
+    pub(crate) radix: u32,
+    pub(crate) word_size: u32,
     /// Pairs of an expression and its exact result.
     pub(crate) standard_history: Vec<(String, String)>,
     pub(crate) standard_memory: Vec<String>,
@@ -61,6 +72,13 @@ mod tests {
             scientific_history: vec![("sin(1)".into(), "0.84".into())],
             scientific_memory: vec![],
             equations: vec!["y=x^2".into()],
+            page: "programmer".into(),
+            scientific_angle: "RAD".into(),
+            graph_angle: "DEG".into(),
+            graph_grid: Some(false),
+            graph_key_points: true,
+            radix: 16,
+            word_size: 8,
         };
         let text = serde_json::to_string(&saved).unwrap();
         assert_eq!(serde_json::from_str::<Saved>(&text).unwrap(), saved);

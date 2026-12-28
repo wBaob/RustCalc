@@ -46,12 +46,18 @@ impl From<Record> for Rate {
 
 pub(super) type RateResult = Result<Vec<Rate>, ureq::Error>;
 
+/// The rates to show, and whether they were saved earlier because
+/// downloading new ones failed.
+type Loaded = Result<(Vec<Rate>, bool), ureq::Error>;
+
 #[derive(Default)]
 pub(crate) struct CurrencyData {
     pub(crate) started: bool,
-    pub(super) loading: Option<mpsc::Receiver<RateResult>>,
+    pub(super) loading: Option<mpsc::Receiver<Loaded>>,
     pub(super) rows: Vec<Rate>,
     pub(super) error: bool,
+    /// The rates shown are saved ones, since downloading failed.
+    pub(super) offline: bool,
 }
 
 impl CurrencyData {
@@ -70,13 +76,16 @@ impl CurrencyData {
                 Ok(rows) => {
                     // A later offline start can still convert with these.
                     let _ = save_rates(&rows);
-                    Ok(rows)
+                    Ok((rows, false))
                 }
-                Err(error) => saved_rates().or_else(windows_rates).ok_or(error),
+                Err(error) => saved_rates()
+                    .or_else(windows_rates)
+                    .map(|rows| (rows, true))
+                    .ok_or(error),
             };
-            let _ = sender.send(result.map(|mut rows| {
+            let _ = sender.send(result.map(|(mut rows, offline)| {
                 order_rates(&mut rows, local_currency().as_deref());
-                rows
+                (rows, offline)
             }));
             context.request_repaint();
         });
@@ -85,7 +94,8 @@ impl CurrencyData {
     pub(super) fn poll(&mut self) {
         if let Some(receiver) = &self.loading {
             match receiver.try_recv() {
-                Ok(Ok(rows)) => {
+                Ok(Ok((rows, offline))) => {
+                    self.offline = offline;
                     self.rows = rows;
                     self.loading = None;
                 }

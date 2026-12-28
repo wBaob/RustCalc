@@ -29,6 +29,7 @@ impl Scientific {
             .map(|(expression, value)| (expression.clone(), value.to_string()))
             .collect();
         saved.scientific_memory = self.memory.iter().map(D::to_string).collect();
+        saved.scientific_angle = self.angle.title().into();
     }
 
     pub(crate) fn restore(&mut self, saved: &crate::state::Saved) {
@@ -41,14 +42,17 @@ impl Scientific {
         let excess = self.history.len().saturating_sub(HISTORY_LIMIT);
         self.history.drain(..excess);
         self.memory = saved.scientific_memory.iter().filter_map(number).collect();
+        self.angle = super::saved_angle(&saved.scientific_angle).unwrap_or_default();
     }
 
-    pub(crate) fn show(&mut self, ui: &mut Ui, palette: Palette) {
+    pub(crate) fn show(&mut self, ui: &mut Ui, palette: Palette, typing: bool) {
         let bounds = ui.max_rect();
         let left = bounds.left();
         let width = bounds.width();
         let top = bounds.top();
-        self.keyboard(ui);
+        if typing {
+            self.keyboard(ui);
+        }
         if self.result.is_some() {
             label(
                 ui,

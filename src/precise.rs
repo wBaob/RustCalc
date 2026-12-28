@@ -18,6 +18,9 @@ const MAX_FLOAT_EXPONENT: u32 = 33_220;
 const MAX_MAGNITUDE: i64 = 9999;
 /// Most significant digits a value on the evaluation stack may have.
 const MAX_DIGITS: u64 = 4096;
+/// Significant digits kept of a result computed in binary floating point,
+/// whose 256 bits carry about 77.
+const FLOAT_DIGITS: u64 = 72;
 /// Significant digits that a rounded value is trusted to, where a function
 /// depends on whether it is a whole number.
 const TRUSTED_DIGITS: u64 = 60;
@@ -246,7 +249,10 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalErr
         let mut borrow = cache.borrow_mut();
         let c = borrow.as_mut().ok_or(Undefined)?;
         let p = 256;
-        let r = RoundingMode::ToEven;
+        // No correct rounding: astro-float then never finishes a function
+        // whose value is exact, such as 4^0.5. The extra bits are far beyond
+        // the digits shown.
+        let r = RoundingMode::None;
         // A large argument of a sine needs as many extra bits as it has, so
         // that its remainder after whole turns keeps full precision.
         let p = if matches!(name, "sin" | "cos" | "tan") {
@@ -255,7 +261,8 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalErr
         } else {
             p
         };
-        let parse = |v: &D, c: &mut Consts| F::parse(&v.to_string(), Radix::Dec, p, r, c);
+        let parse =
+            |v: &D, c: &mut Consts| F::parse(&v.to_string(), Radix::Dec, p, RoundingMode::ToEven, c);
         let x = parse(a, c);
         let one = F::from_u64(1, p);
         let inv = |y: &F| one.div(y, p, r);
@@ -318,9 +325,6 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalErr
             _ => return Err(Undefined),
         };
         let mut v = to_decimal(&y, matches!(name, "exp" | "pow" | "sinh" | "cosh"), c)?;
-        if p > 256 {
-            v = v.with_prec(78);
-        }
         if matches!(name, "asin" | "acos" | "atan" | "asec" | "acsc" | "acot")
             && angle != Angle::Radians
         {
@@ -345,10 +349,19 @@ fn to_decimal(y: &F, growth: bool, c: &mut Consts) -> Result<D, EvalError> {
     {
         return Err(OutOfRange);
     }
-    y.format(Radix::Dec, RoundingMode::ToEven, c)
+    let value = y
+        .format(Radix::Dec, RoundingMode::ToEven, c)
         .ok()
         .and_then(|text| text.parse::<D>().ok())
-        .ok_or(Undefined)
+        .ok_or(Undefined)?;
+    // The last bits are not correctly rounded, so drop them: an exact result
+    // such as 4^0.5 then reads as 2 rather than 1.999…
+    Ok(value
+        .with_precision_round(
+            NonZeroU64::new(FLOAT_DIGITS).unwrap(),
+            bigdecimal::RoundingMode::HalfEven,
+        )
+        .normalized())
 }
 
 fn to_float(value: &D, c: &mut Consts) -> F {
@@ -389,7 +402,8 @@ const BERNOULLI: [(&str, u64); 20] = [
 /// reflection formula; the rest are shifted to at least 40, where twenty
 /// terms of the Stirling series leave an error far below 32 digits.
 fn gamma_float(z: &D, c: &mut Consts) -> F {
-    let (p, r) = (FLOAT_BITS, RoundingMode::ToEven);
+    // Without correct rounding, as in `extended`, so exact values finish.
+    let (p, r) = (FLOAT_BITS, RoundingMode::None);
     let one = F::from_u64(1, p);
     if *z < D::new(5.into(), 1) {
         let pi = c.pi(p, r);
@@ -733,8 +747,9 @@ const ROUNDED_SCALE: i64 = 64;
 /// Whether a value of unknown origin looks rounded.
 pub(crate) fn is_rounded(value: &D) -> bool {
     let places = value.fractional_digit_count();
-    // Quotients keep 100 significant digits, however large they are.
-    places >= ROUNDED_SCALE || (places > 0 && value.digits() >= 100)
+    // Quotients keep 100 significant digits and functions 72, however large
+    // they are.
+    places >= ROUNDED_SCALE || (places > 0 && value.digits() >= 70)
 }
 
 /// A rounded value without the digits its rounding error may have reached,
@@ -1394,6 +1409,33 @@ mod tests {
             ("lg(1000)", "3"),
             ("Arcsin(0.5)", "30"),
             ("PI - Pi", "0"),
+        ] {
+            assert_eq!(
+                display(&compute(input, Angle::Degrees).unwrap()),
+                expected,
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn finishes_functions_whose_value_is_exact() {
+        // These never returned while results were correctly rounded.
+        for (input, expected) in [
+            ("4^0.5", "2"),
+            ("16^0.25", "2"),
+            ("2.25^0.5", "1.5"),
+            ("4^-0.5", "0.5"),
+            ("pow(9; 0.5)", "3"),
+            ("root(4; 2)", "2"),
+            ("root(1; 5)", "1"),
+            ("exp(0)", "1"),
+            ("ln(1)", "0"),
+            ("log2(8)", "3"),
+            ("logbase(100; 10)", "2"),
+            ("acosh(1)", "0"),
+            ("floor(4^0.5)", "2"),
+            ("4^0.5 - 2", "0"),
         ] {
             assert_eq!(
                 display(&compute(input, Angle::Degrees).unwrap()),

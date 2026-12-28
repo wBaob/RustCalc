@@ -5,6 +5,7 @@ pub mod currency;
 pub mod dates;
 pub mod expr;
 pub mod format;
+pub mod plot;
 pub mod precise;
 pub mod programmer;
 pub mod standard;

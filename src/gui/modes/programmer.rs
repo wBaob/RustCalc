@@ -25,8 +25,24 @@ impl std::ops::DerefMut for Programmer {
 }
 
 impl Programmer {
-    pub(crate) fn show(&mut self, ui: &mut Ui, palette: Palette) {
-        self.keyboard(ui);
+    pub(crate) fn save(&self, saved: &mut crate::state::Saved) {
+        saved.radix = self.radix;
+        saved.word_size = self.width;
+    }
+
+    pub(crate) fn restore(&mut self, saved: &crate::state::Saved) {
+        if matches!(saved.radix, 2 | 8 | 10 | 16) {
+            self.radix = saved.radix;
+        }
+        if matches!(saved.word_size, 8 | 16 | 32 | 64) {
+            self.set_width(saved.word_size);
+        }
+    }
+
+    pub(crate) fn show(&mut self, ui: &mut Ui, palette: Palette, typing: bool) {
+        if typing {
+            self.keyboard(ui);
+        }
         let bounds = ui.max_rect();
         let x = bounds.left();
         let y = bounds.top();
@@ -298,6 +314,8 @@ impl Programmer {
     }
 
     fn keyboard(&mut self, ui: &Ui) {
+        // Enter on a button that has focus presses that button.
+        let focused = ui.memory(|m| m.focused().is_some());
         for event in ui.input(|i| i.events.clone()) {
             match event {
                 egui::Event::Text(text) => {
@@ -314,7 +332,38 @@ impl Programmer {
                     key: Key::Enter,
                     pressed: true,
                     ..
-                } => self.command("="),
+                } if !focused => self.command("="),
+                // The base and word size keys of Windows Calculator.
+                egui::Event::Key {
+                    key: Key::F5,
+                    pressed: true,
+                    ..
+                } => self.radix = 16,
+                egui::Event::Key {
+                    key: Key::F6,
+                    pressed: true,
+                    ..
+                } => self.radix = 10,
+                egui::Event::Key {
+                    key: Key::F7,
+                    pressed: true,
+                    ..
+                } => self.radix = 8,
+                egui::Event::Key {
+                    key: Key::F8,
+                    pressed: true,
+                    ..
+                } => self.radix = 2,
+                egui::Event::Key {
+                    key: key @ (Key::F12 | Key::F2 | Key::F3 | Key::F4),
+                    pressed: true,
+                    ..
+                } => self.set_width(match key {
+                    Key::F12 => 64,
+                    Key::F2 => 32,
+                    Key::F3 => 16,
+                    _ => 8,
+                }),
                 egui::Event::Key {
                     key: Key::Backspace,
                     pressed: true,

@@ -32,6 +32,28 @@ pub(crate) enum Page {
 }
 
 impl Page {
+    /// The name under which the saved state remembers the page.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Convert(kind) => kind.title(),
+            Self::Settings => Self::Standard.title(),
+            page => page.title(),
+        }
+    }
+
+    fn from_key(key: &str) -> Self {
+        [
+            Self::Scientific,
+            Self::Graphing,
+            Self::Programmer,
+            Self::Date,
+        ]
+        .into_iter()
+        .chain(Converter::ALL.iter().map(|&kind| Self::Convert(kind)))
+        .find(|page| page.key() == key)
+        .unwrap_or_default()
+    }
+
     fn title(self) -> &'static str {
         match self {
             Self::Standard => "Standard",
@@ -80,6 +102,8 @@ pub(crate) struct App {
     window: Option<Vec2>,
     /// Where the scroll bar of the navigation menu moved its list to.
     menu_scroll: Option<f32>,
+    /// Whether the window had the keyboard in the last frame.
+    focused: bool,
 }
 
 impl App {
@@ -113,6 +137,7 @@ impl App {
         app.standard
             .restore_memory(saved.standard_memory.iter().filter_map(number));
         app.modes.restore(saved);
+        app.page = Page::from_key(&saved.page);
         app
     }
 
@@ -125,6 +150,11 @@ impl App {
             }
             .into(),
             window: self.window.map(|size| [size.x, size.y]),
+            page: if self.page == Page::Settings {
+                self.previous_page.key().into()
+            } else {
+                self.page.key().into()
+            },
             standard_history: self
                 .standard
                 .history
@@ -1048,6 +1078,13 @@ impl App {
             }
         }
         self.keyboard(ctx);
+        // Save when the window loses the keyboard too, so that history and
+        // memory survive a shutdown that doesn't close the window.
+        let focused = ctx.input(|i| i.viewport().focused == Some(true));
+        if self.focused && !focused {
+            let _ = crate::state::store(&self.saved());
+        }
+        self.focused = focused;
         if matches!(self.page, Page::Convert(_)) && !self.converter_font_loaded {
             self.converter_font_loaded = true;
             load_converter_font(ctx);
@@ -1108,7 +1145,8 @@ impl App {
                             ui.style_mut().override_font_id = Some(font(14.));
                             ui.visuals_mut().override_text_color = Some(palette.ink);
                             ui.visuals_mut().button_frame = false;
-                            self.modes.show(self.page, ui, palette);
+                            // Keys typed over the open menu stay out of it.
+                            self.modes.show(self.page, ui, palette, !self.menu);
                         }
                     });
                     self.header(ui, bounds, palette, false);
