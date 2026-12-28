@@ -140,8 +140,7 @@ pub(super) fn windows_rates() -> Option<Vec<Rate>> {
         .join("Packages/Microsoft.WindowsCalculator_8wekyb3d8bbwe/LocalCache");
     let path = dir.join("CURRENCY_CONVERTER_ALL_RATIOS_DATA.txt");
     let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
-    let modified = jiff::Timestamp::try_from(modified).ok()?;
-    let date = crate::locale::date_time(&modified.to_zoned_datetime(jiff::tz::TimeZone::system()));
+    let date = crate::locale::date_time(crate::platform::local_time(modified)?);
     let quotes: Vec<Quote> = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let metadata: Vec<Currency> = serde_json::from_slice(
         &std::fs::read(dir.join("CURRENCY_CONVERTER_STATIC_DATA.txt")).ok()?,
