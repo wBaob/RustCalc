@@ -38,7 +38,7 @@ In Standard, Enter evaluates, Esc resets, Delete clears the current entry, Backs
 
 ## Build and test
 
-Use Rust 1.88 or newer. On Windows GNU, include MinGW-w64 `as.exe` and `dlltool.exe` in PATH. The desktop app targets Windows, but it also builds on Linux so that its headless tests can run there. GitHub Actions runs formatting, Clippy and the tests on Linux and Windows for every push and pull request, and checks the dependencies for security advisories every week. On Windows, `build.rs` adds the icon and version details to the executables.
+Use Rust 1.95 or newer. On Windows GNU, include MinGW-w64 `as.exe` and `dlltool.exe` in PATH. The desktop app targets Windows, but it also builds on Linux so that its headless tests can run there. GitHub Actions runs formatting, Clippy and the tests on Linux and Windows for every push and pull request, and checks the dependencies for security advisories every week. On Windows, `build.rs` adds the icon and version details to the executables.
 
 ```sh
 cargo run --locked --features gui --bin calculator-gui

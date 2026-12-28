@@ -158,7 +158,7 @@ impl Dates {
 
 fn calendar(ui: &mut Ui, date: &mut Date, id: &str) {
     ui.push_id(id, |ui| {
-        let key = ui.id().with("calendar-month");
+        let key = ui.scope_id().with("calendar-month");
         let mut month = ui
             .data(|d| d.get_temp::<Date>(key))
             .unwrap_or_else(|| date.first_of_month());

@@ -175,7 +175,7 @@ impl Programmer {
             }
             if i == 4
                 && ui
-                    .interact(b, ui.id().with("memory-clear"), egui::Sense::hover())
+                    .interact(b, ui.scope_id().with("memory-clear"), egui::Sense::hover())
                     .secondary_clicked()
             {
                 self.memory = None;
