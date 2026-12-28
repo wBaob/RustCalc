@@ -746,7 +746,7 @@ fn tidy(expression: &str) -> String {
             .find(|c: char| !c.is_ascii_digit() && !decimal(c))
             .unwrap_or(rest.len());
         // An exponent belongs to its number.
-        let tail = rest[end..].as_bytes();
+        let tail = &rest.as_bytes()[end..];
         if matches!(tail.first(), Some(b'e' | b'E')) {
             let sign = usize::from(matches!(tail.get(1), Some(b'+' | b'-')));
             let digits = tail[1 + sign..]
