@@ -127,9 +127,9 @@ impl Program {
         Some(Self { steps })
     }
 
-    /// The value at `(x, y)` within a relative error of 1e-10, or `None`
-    /// when binary arithmetic can't promise that. `stack` is scratch space
-    /// that callers reuse between points.
+    /// The value at `(x, y)` within a relative error of 1e-10, NaN when it
+    /// certainly has none, or `None` when binary arithmetic can't promise
+    /// either. `stack` is scratch space that callers reuse between points.
     pub fn evaluate(
         &self,
         angle: Angle,
@@ -156,7 +156,18 @@ impl Program {
                     let a = pop()?;
                     binary(op, a, b)?
                 }
-                Step::Unary(f) => unary(f, pop()?, angle)?,
+                Step::Unary(f) => {
+                    let a = pop()?;
+                    // Outside the domain for certain, as ln(-1) is.
+                    let root_or_log = matches!(
+                        f,
+                        Function::Sqrt | Function::Ln | Function::Log | Function::Log2
+                    );
+                    if root_or_log && a.0 + a.1 < 0.0 {
+                        return Some(f64::NAN);
+                    }
+                    unary(f, a, angle)?
+                }
                 Step::Minimum => {
                     let (b, a) = (pop()?, pop()?);
                     Bounded(a.0.min(b.0), a.1.max(b.1))
@@ -450,12 +461,17 @@ mod tests {
                         Some(&decimal(x)),
                         Some(&decimal(y)),
                         &mut Vec::new(),
-                    )
-                    .unwrap_or_else(|error| {
-                        panic!("{text} at {x}, {y} {angle:?}: {error}, fast {fast}")
-                    })
-                    .to_f64()
-                    .unwrap();
+                    );
+                    if fast.is_nan() {
+                        assert!(exact.is_err(), "{text} at {x}, {y} {angle:?} has a value");
+                        continue;
+                    }
+                    let exact = exact
+                        .unwrap_or_else(|error| {
+                            panic!("{text} at {x}, {y} {angle:?}: {error}, fast {fast}")
+                        })
+                        .to_f64()
+                        .unwrap();
                     let allowed = 1e-9 * exact.abs().max(1.0);
                     assert!(
                         (fast - exact).abs() <= allowed,
@@ -492,6 +508,11 @@ mod tests {
         assert_eq!(at("1/x", 0.0, &mut stack), None);
         assert_eq!(at("floor(x/3*3)", 1.0, &mut stack), None);
         assert_eq!(at("x^2", 3.0, &mut stack), Some(9.0));
+        // No value at all, which needs no second opinion.
+        assert!(at("ln(x)", -1.0, &mut stack).is_some_and(f64::is_nan));
+        assert!(at("2+sqrt(x)", -0.1, &mut stack).is_some_and(f64::is_nan));
+        // A rounding error away from 0 is not certain.
+        assert_eq!(at("sqrt(x-x)", -0.1, &mut stack), None);
         assert!(Program::new(&"fact(x)".parse().unwrap()).is_none());
         assert!(Program::new(&"rand()".parse().unwrap()).is_none());
         assert!(Program::new(&"z+1".parse().unwrap()).is_none());

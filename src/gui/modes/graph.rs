@@ -1162,7 +1162,7 @@ impl Curve {
             .as_ref()
             .and_then(|program| program.evaluate(angle, x, y, &mut self.quick.borrow_mut()))
         {
-            return Some(value);
+            return (!value.is_nan()).then_some(value);
         }
         let decimal = |v: f64| v.to_string().parse::<D>().ok();
         let x = x.and_then(decimal);
