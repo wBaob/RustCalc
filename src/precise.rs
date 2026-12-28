@@ -7,15 +7,23 @@ use astro_float_num::{BigFloat as F, Consts, Radix, RoundingMode};
 use bigdecimal::{BigDecimal as D, ToPrimitive, Zero, num_bigint::BigInt};
 use std::cell::RefCell;
 use std::fmt;
+use std::num::NonZeroU64;
 use std::sync::LazyLock;
 
 /// Largest binary exponent of a float result that is converted back to a
-/// decimal, about 10^9900. Larger results are out of range.
-const MAX_FLOAT_EXPONENT: u32 = 33_000;
-/// Most decimal places a value on the evaluation stack may have.
-const MAX_FRACTION_DIGITS: u64 = 2048;
+/// decimal, about 10^10000. Larger results are out of range.
+const MAX_FLOAT_EXPONENT: u32 = 33_220;
+/// Values on the evaluation stack lie between 10^-9999 and 10^10000, as in
+/// Windows Calculator.
+const MAX_MAGNITUDE: i64 = 9999;
 /// Most significant digits a value on the evaluation stack may have.
 const MAX_DIGITS: u64 = 4096;
+/// Significant digits that a rounded value is trusted to, where a function
+/// depends on whether it is a whole number.
+const TRUSTED_DIGITS: u64 = 60;
+/// Longest text that [`compute`] reads: room for a full result of
+/// [`MAX_DIGITS`] digits used again.
+const MAX_INPUT: usize = 16_384;
 
 thread_local! {
     /// Constants that astro-float computes once per thread.
@@ -239,6 +247,14 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalErr
         let c = borrow.as_mut().ok_or(Undefined)?;
         let p = 256;
         let r = RoundingMode::ToEven;
+        // A large argument of a sine needs as many extra bits as it has, so
+        // that its remainder after whole turns keeps full precision.
+        let p = if matches!(name, "sin" | "cos" | "tan") {
+            let bits = crate::format::magnitude(a).max(0) as usize * 10 / 3;
+            (p + bits).next_multiple_of(64)
+        } else {
+            p
+        };
         let parse = |v: &D, c: &mut Consts| F::parse(&v.to_string(), Radix::Dec, p, r, c);
         let x = parse(a, c);
         let one = F::from_u64(1, p);
@@ -302,6 +318,9 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalErr
             _ => return Err(Undefined),
         };
         let mut v = to_decimal(&y, matches!(name, "exp" | "pow" | "sinh" | "cosh"), c)?;
+        if p > 256 {
+            v = v.with_prec(78);
+        }
         if matches!(name, "asin" | "acos" | "atan" | "asec" | "acsc" | "acot")
             && angle != Angle::Radians
         {
@@ -637,18 +656,49 @@ const FUNCTIONS: &[(&str, usize)] = &[
 /// Functions that also take more than two arguments, folding them in turn.
 const VARIADIC: &[&str] = &["gcd", "lcm", "max", "min"];
 
+/// Other names for functions, as Russian and older textbooks write them.
+const ALIASES: &[(&str, &str)] = &[
+    ("arccos", "acos"),
+    ("arccot", "acot"),
+    ("arcctg", "acot"),
+    ("arcsin", "asin"),
+    ("arctan", "atan"),
+    ("arctg", "atan"),
+    ("ctg", "cot"),
+    ("lg", "log"),
+    ("tg", "tan"),
+];
+
+/// The name the evaluator uses for a function written as `name`, in any case.
+pub(crate) fn function_name(name: &str) -> Option<&'static str> {
+    let name = ALIASES
+        .iter()
+        .find(|(alias, _)| alias.eq_ignore_ascii_case(name))
+        .map_or(name, |&(_, function)| function);
+    FUNCTIONS
+        .iter()
+        .find(|(function, _)| function.eq_ignore_ascii_case(name))
+        .map(|&(function, _)| function)
+}
+
 /// Whether expressions can call a function with this name.
 pub fn is_function(name: &str) -> bool {
-    FUNCTIONS.iter().any(|&(function, _)| function == name)
+    function_name(name).is_some()
 }
 
 /// Evaluates the text that Scientific shows, or says why it has no value.
+///
+/// A number written with at least 64 significant digits, some of them after
+/// the decimal point, is taken as an earlier rounded result that is used
+/// again, so that `0.999…9 - 1` after 1/3 × 3 is 0.
 pub fn compute(text: &str, angle: Angle) -> Result<D, EvalError> {
-    if text.len() > 1024 {
+    if text.len() > MAX_INPUT {
         return Err(EvalError::InvalidExpression);
     }
     let expr = Expr::parse(text, Syntax::default()).map_err(|_| EvalError::InvalidExpression)?;
-    evaluate(&expr, angle, None, None, &mut Vec::new())
+    run(&expr, angle, |_| None, &mut Vec::new(), |number| {
+        number.digits() >= ROUNDED_SCALE as u64 && number.fractional_digit_count() > 0
+    })
 }
 
 /// Evaluates a parsed expression. Graphs pass `x` and `y` and reuse `stack`
@@ -682,7 +732,53 @@ const ROUNDED_SCALE: i64 = 64;
 
 /// Whether a value of unknown origin looks rounded.
 pub(crate) fn is_rounded(value: &D) -> bool {
-    value.fractional_digit_count() >= ROUNDED_SCALE
+    let places = value.fractional_digit_count();
+    // Quotients keep 100 significant digits, however large they are.
+    places >= ROUNDED_SCALE || (places > 0 && value.digits() >= 100)
+}
+
+/// A rounded value without the digits its rounding error may have reached,
+/// so that `floor(1/3*3)` is 1 rather than 0.
+pub fn settle(value: D, rounded: bool) -> D {
+    if rounded && value.digits() > TRUSTED_DIGITS {
+        value
+            .with_precision_round(
+                NonZeroU64::new(TRUSTED_DIGITS).unwrap(),
+                bigdecimal::RoundingMode::HalfEven,
+            )
+            .normalized()
+    } else {
+        value
+    }
+}
+
+/// `base^n` for a whole `n`, exact while the result has at most
+/// [`MAX_DIGITS`] digits and rounded to 100 digits otherwise. The flag says
+/// whether it was rounded.
+fn whole_power(base: &D, n: i32) -> (D, bool) {
+    let exponent = n.unsigned_abs();
+    if n >= 0 && base.digits().saturating_mul(u64::from(exponent)) <= MAX_DIGITS {
+        let (digits, scale) = base.as_bigint_and_exponent();
+        return (
+            D::new(digits.pow(exponent), scale * i64::from(n)),
+            false,
+        );
+    }
+    (base.powi(i64::from(n)), true)
+}
+
+/// `a % b`, where `rounded` operands leave a remainder within their rounding
+/// error of 0 or of `b` as 0, as in `1 % (1/3)`.
+fn remainder(a: D, b: D, rounded: bool) -> D {
+    let (a, b) = (settle(a, rounded), settle(b, rounded));
+    let value = a % &b;
+    if rounded {
+        let error = b.abs() * D::new(1.into(), CANCELLATION_DIGITS);
+        if value.abs() <= error || b.abs() - value.abs() <= error {
+            return D::zero();
+        }
+    }
+    value
 }
 
 /// Whether `a + b` or `a - b`, giving `sum`, lost every digit that rounded
@@ -703,12 +799,19 @@ fn pop(stack: &mut Vec<D>, rounded: &mut u128) -> Result<(D, bool), EvalError> {
     Ok((value, was_rounded))
 }
 
+/// Whether a function depends on which side of a whole number its argument
+/// lies, so that rounding error is removed from the argument first.
+fn counts_whole_numbers(f: &str) -> bool {
+    matches!(
+        f,
+        "floor" | "ceil" | "frac" | "trunc" | "round" | "fact" | "gcd" | "lcm" | "nCr" | "nPr"
+    )
+}
+
 /// Whether a function keeps exact arguments exact.
-fn exact_function(f: &str, arguments: &[D], value: &D) -> bool {
+fn exact_function(f: &str, value: &D) -> bool {
     match f {
-        "abs" | "floor" | "ceil" | "frac" | "trunc" | "round" | "min" | "max" | "gcd" | "lcm"
-        | "nCr" | "nPr" | "rand" => true,
-        "fact" => arguments[0].is_integer(),
+        "abs" | "min" | "max" | "rand" => true,
         // Exact roots are short; others keep 100 digits.
         "sqrt" | "cbrt" | "hypot" => !is_rounded(value),
         _ => false,
@@ -723,6 +826,18 @@ pub fn evaluate_with(
     variable: impl Fn(&str) -> Option<D>,
     stack: &mut Vec<D>,
 ) -> Result<D, EvalError> {
+    run(expr, angle, variable, stack, |_| false)
+}
+
+/// [`evaluate_with`], where `rounded_number` says which numbers in the
+/// expression were rounded before.
+fn run(
+    expr: &Expr,
+    angle: Angle,
+    variable: impl Fn(&str) -> Option<D>,
+    stack: &mut Vec<D>,
+    rounded_number: impl Fn(&D) -> bool,
+) -> Result<D, EvalError> {
     use EvalError::{DivisionByZero, Undefined};
     stack.clear();
     // Bit i is set when stack[i] was rounded, as 1/3 and pi are. Deeper
@@ -731,14 +846,14 @@ pub fn evaluate_with(
     let mut values = Vec::new();
     for token in expr.tokens() {
         let (value, inexact) = match token {
-            Token::Number(n) => (n.clone(), false),
+            Token::Number(n) => (n.clone(), rounded_number(n)),
             Token::Var(name) => match variable(name) {
                 Some(value) => {
                     let inexact = is_rounded(&value);
                     (value, inexact)
                 }
                 None => match name.as_str() {
-                    "pi" => (PI_DECIMAL.clone(), true),
+                    "pi" | "Pi" | "PI" => (PI_DECIMAL.clone(), true),
                     "e" => (E.clone(), true),
                     _ => return Err(EvalError::UnknownVariable(name.clone())),
                 },
@@ -768,35 +883,46 @@ pub fn evaluate_with(
                         let inexact = inexact || is_rounded(&value);
                         (value, inexact)
                     }
-                    Op::Rem => (a % b, inexact),
+                    Op::Rem => (remainder(a, b, inexact), inexact),
                     // 0^-n divides by zero, as Windows Calculator reports.
                     Op::Pow if a.is_zero() && b < D::zero() => return Err(DivisionByZero),
-                    Op::Pow => match b.to_i32().filter(|n| b == *n && (-1024..=1024).contains(n)) {
-                        Some(n) if !(a.is_zero() && n <= 0) => {
-                            (a.powi(i64::from(n)), inexact || n < 0)
+                    Op::Pow => {
+                        let b = settle(b, b_inexact);
+                        match b.to_i32().filter(|n| b == *n && (-1024..=1024).contains(n)) {
+                            Some(n) if !(a.is_zero() && n <= 0) => {
+                                let (value, rounded) = whole_power(&a, n);
+                                (value, inexact || rounded)
+                            }
+                            _ => (extended("pow", &a, Some(&b), angle)?, true),
                         }
-                        _ => (extended("pow", &a, Some(&b), angle)?, true),
-                    },
+                    }
                 }
             }
-            Token::Func(f, arguments) => {
-                let variadic = VARIADIC.contains(&f.as_str()) && *arguments > 2;
-                if !variadic && !FUNCTIONS.contains(&(f.as_str(), *arguments)) {
-                    return Err(match FUNCTIONS.iter().find(|(name, _)| name == f) {
+            Token::Func(written, arguments) => {
+                let unknown = || EvalError::UnknownFunction(written.clone(), *arguments);
+                let f = function_name(written).ok_or_else(unknown)?;
+                let variadic = VARIADIC.contains(&f) && *arguments > 2;
+                if !variadic && !FUNCTIONS.contains(&(f, *arguments)) {
+                    return Err(match FUNCTIONS.iter().find(|&&(name, _)| name == f) {
                         Some(&(_, expected)) => EvalError::WrongArgumentCount {
-                            name: f.clone(),
+                            name: written.clone(),
                             expected,
                             found: *arguments,
                         },
-                        None => EvalError::UnknownFunction(f.clone(), *arguments),
+                        None => unknown(),
                     });
                 }
+                let whole = counts_whole_numbers(f);
                 values.clear();
                 let mut inexact = false;
                 for _ in 0..*arguments {
                     let (value, rounded) = pop(stack, &mut rounded)?;
                     inexact |= rounded;
-                    values.push(value);
+                    values.push(if whole {
+                        settle(value, rounded)
+                    } else {
+                        value
+                    });
                 }
                 values.reverse();
                 let value = match values.as_slice() {
@@ -806,15 +932,26 @@ pub fn evaluate_with(
                         .iter()
                         .try_fold(first.clone(), |acc, b| binary(f, acc, b.clone(), angle))?,
                 };
-                let inexact = inexact || !exact_function(f, &values, &value);
+                let inexact = match f {
+                    // The fraction of a rounded number is as rounded as it.
+                    "frac" => inexact,
+                    "fact" => !values[0].is_integer(),
+                    // Other functions of whole numbers give exact results.
+                    _ if whole => false,
+                    _ => inexact || !exact_function(f, &value),
+                };
                 (value, inexact)
             }
         };
-        if value.fractional_digit_count().unsigned_abs() > MAX_FRACTION_DIGITS
-            || value.digits() > MAX_DIGITS
+        let value = if value.is_zero() {
+            D::zero()
+        } else if value.digits() > MAX_DIGITS
+            || crate::format::magnitude(&value).abs() > MAX_MAGNITUDE
         {
             return Err(EvalError::OutOfRange);
-        }
+        } else {
+            value
+        };
         let i = stack.len();
         if inexact && i < 128 {
             rounded |= 1 << i;
@@ -1175,5 +1312,94 @@ mod tests {
             compute("round(1; 2; 3)", Angle::Degrees),
             Err(EvalError::WrongArgumentCount { .. })
         ));
+    }
+
+    #[test]
+    fn counts_whole_numbers_without_rounding_error() {
+        for (input, expected) in [
+            ("floor(1/3*3)", "1"),
+            ("ceil(sqrt(2)^2)", "2"),
+            ("trunc(1/7*7)", "1"),
+            ("frac(1/3*3)", "0"),
+            ("(1/3*3) % 1", "0"),
+            ("1 % (1/3)", "0"),
+            ("7 % 3", "1"),
+            ("-7 % 3", "-1"),
+            ("gcd(1/3*3; 2)", "1"),
+            ("(1/3*3)!", "1"),
+            ("round(1/3*3*2.5; 0)", "3"),
+            ("1e40/3*3-1e40", "0"),
+            ("2^(1/3*9)", "8"),
+        ] {
+            assert_eq!(
+                display(&compute(input, Angle::Degrees).unwrap()),
+                expected,
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_whole_powers_and_large_magnitudes() {
+        for (input, expected) in [
+            // 2^400 has 121 digits, more than quotients keep.
+            ("2^400 % 7", "2"),
+            ("10^3000", "1e+3000"),
+            ("10^9999", "1e+9999"),
+            ("sqrt(1e-3000)", "1e-1500"),
+            ("0 * 1e-9999", "0"),
+        ] {
+            assert_eq!(
+                display(&compute(input, Angle::Degrees).unwrap()),
+                expected,
+                "{input}"
+            );
+        }
+        for input in ["10^10000", "1e9999 * 10", "1e-9999 / 10", "3^100000"] {
+            assert_eq!(
+                compute(input, Angle::Degrees),
+                Err(EvalError::OutOfRange),
+                "{input}"
+            );
+        }
+        // Reference from mpmath with 3400 digits.
+        assert_eq!(
+            display(&compute("sin(10^3000)", Angle::Radians).unwrap()),
+            "0.83483907032619924281695204825446"
+        );
+    }
+
+    #[test]
+    fn treats_long_results_used_again_as_rounded() {
+        // What Scientific evaluates after 1 ÷ 3 = × 3 = − 1 =.
+        let product = compute("1/3*3", Angle::Degrees).unwrap().to_string();
+        assert_eq!(
+            display(&compute(&format!("{product}-1"), Angle::Degrees).unwrap()),
+            "0"
+        );
+        // A result of more than 1024 characters can be used again.
+        let factorial = compute("fact(1000)", Angle::Degrees).unwrap().to_string();
+        assert_eq!(
+            display(&compute(&format!("{factorial}/fact(999)"), Angle::Degrees).unwrap()),
+            "1000"
+        );
+    }
+
+    #[test]
+    fn reads_function_names_in_any_case_and_their_aliases() {
+        for (input, expected) in [
+            ("SIN(30)", "0.5"),
+            ("NCR(5; 2)", "10"),
+            ("arctg(1)", "45"),
+            ("lg(1000)", "3"),
+            ("Arcsin(0.5)", "30"),
+            ("PI - Pi", "0"),
+        ] {
+            assert_eq!(
+                display(&compute(input, Angle::Degrees).unwrap()),
+                expected,
+                "{input}"
+            );
+        }
     }
 }
