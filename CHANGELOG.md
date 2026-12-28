@@ -2,7 +2,7 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
-## Unreleased
+## [2.8.0](https://github.com/wBaob/RustCalc/releases/tag/v2.8.0)
 
 - Show 0 when a sum cancels every digit that rounded operands carried, instead of the rounding error: `(1/3)*3 - 1` and `√2² − 2` in Scientific, the CLI and Graphing, and 1 ÷ 3 × 3 − 1 in Standard, gave −1e-100. Sums of exact numbers keep every digit.
 - Show 0 for `sin(π)`, `tan(π)` and other multiples of π in radians instead of about 1e-64.
