@@ -806,6 +806,15 @@ pub(crate) fn cancels(a: &D, b: &D, sum: &D) -> bool {
         && magnitude(sum) < magnitude(a).max(magnitude(b)) - CANCELLATION_DIGITS
 }
 
+/// Whether a value is short and small enough to keep calculating with.
+fn fits(value: &D) -> bool {
+    // Counting digits is slow next to the sizes, which settle almost every
+    // value: 13,000 bits are fewer than 4,096 digits.
+    let (number, scale) = value.as_bigint_and_scale();
+    (number.bits() < 13_000 && scale.unsigned_abs() < 5_000)
+        || (value.digits() <= MAX_DIGITS && crate::format::magnitude(value).abs() <= MAX_MAGNITUDE)
+}
+
 /// Pops a value and whether it was rounded.
 fn pop(stack: &mut Vec<D>, rounded: &mut u128) -> Result<(D, bool), EvalError> {
     let value = stack.pop().ok_or(EvalError::Undefined)?;
@@ -958,12 +967,10 @@ fn run(
         };
         let value = if value.is_zero() {
             D::zero()
-        } else if value.digits() > MAX_DIGITS
-            || crate::format::magnitude(&value).abs() > MAX_MAGNITUDE
-        {
-            return Err(EvalError::OutOfRange);
-        } else {
+        } else if fits(&value) {
             value
+        } else {
+            return Err(EvalError::OutOfRange);
         };
         let i = stack.len();
         if inexact && i < 128 {
