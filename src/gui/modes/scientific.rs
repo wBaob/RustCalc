@@ -17,7 +17,7 @@ pub(crate) struct Scientific {
     evaluated: bool,
     fixed: bool,
     memory: Vec<D>,
-    history: Vec<(String, D)>,
+    history: std::collections::VecDeque<(String, D)>,
     panel: Option<bool>,
 }
 
@@ -48,37 +48,7 @@ impl Scientific {
         let left = bounds.left();
         let width = bounds.width();
         let top = bounds.top();
-        for event in ui.input(|i| i.events.clone()) {
-            match event {
-                egui::Event::Text(t) if !ui.input(|i| i.modifiers.alt) => match t.as_str() {
-                    "-" => self.command("−"),
-                    "*" => self.command("×"),
-                    "/" => self.command("÷"),
-                    "=" => self.calculate(),
-                    _ => self.command(&t),
-                },
-                egui::Event::Key {
-                    key, pressed: true, ..
-                } => match key {
-                    Key::Enter => self.calculate(),
-                    Key::Escape => self.command("C"),
-                    Key::Delete => self.command("CE"),
-                    Key::Backspace => self.command("⌫"),
-                    _ => {}
-                },
-                egui::Event::Paste(t) => {
-                    self.expression = t.chars().take(512).collect();
-                    self.result = None;
-                }
-                egui::Event::Copy => ui.ctx().copy_text(
-                    self.current_value()
-                        .as_ref()
-                        .map(rustcalc::format::scientific)
-                        .unwrap_or_else(|| self.expression.clone()),
-                ),
-                _ => {}
-            }
-        }
+        self.keyboard(ui);
         if self.result.is_some() {
             label(
                 ui,
@@ -294,58 +264,96 @@ impl Scientific {
             }
         }
         if let Some(memory) = self.panel {
-            ui.painter().rect_filled(keypad, 4.0, palette.layered);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(keypad.shrink(6.0)), |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(keypad.height() - 36.0)
-                    .show(ui, |ui| {
-                        let mut selected = None;
-                        if memory {
-                            for value in &self.memory {
-                                let label = crate::localized(&rustcalc::format::scientific(value));
-                                if ui.button(label).clicked() {
-                                    selected = Some(value.clone());
-                                }
-                            }
-                        } else {
-                            for (expression, value) in self.history.iter().rev() {
-                                let label = format!(
-                                    "{} = {}",
-                                    crate::localized(expression),
-                                    crate::localized(&rustcalc::format::scientific(value))
-                                );
-                                if ui.button(label).clicked() {
-                                    selected = Some(value.clone());
-                                }
+            self.show_panel(ui, keypad, memory, palette);
+        }
+    }
+
+    /// The memory or history list that covers the keypad.
+    fn show_panel(&mut self, ui: &mut Ui, keypad: Rect, memory: bool, palette: Palette) {
+        ui.painter().rect_filled(keypad, 4.0, palette.layered);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(keypad.shrink(6.0)), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(keypad.height() - 36.0)
+                .show(ui, |ui| {
+                    let mut selected = None;
+                    if memory {
+                        for value in &self.memory {
+                            let label = crate::localized(&rustcalc::format::scientific(value));
+                            if ui.button(label).clicked() {
+                                selected = Some(value.clone());
                             }
                         }
-                        if (memory && self.memory.is_empty())
-                            || (!memory && self.history.is_empty())
-                        {
-                            ui.label(tr(if memory {
-                                "There's nothing saved in memory."
-                            } else {
-                                "There's no history yet."
-                            }));
-                        }
-                        if let Some(value) = selected {
-                            self.load(value);
-                            self.panel = None;
-                        }
-                    });
-                ui.horizontal(|ui| {
-                    if ui.button(tr("Clear")).clicked() {
-                        if memory {
-                            self.memory.clear();
-                        } else {
-                            self.history.clear();
+                    } else {
+                        for (expression, value) in self.history.iter().rev() {
+                            let label = format!(
+                                "{} = {}",
+                                crate::localized(expression),
+                                crate::localized(&rustcalc::format::scientific(value))
+                            );
+                            if ui.button(label).clicked() {
+                                selected = Some(value.clone());
+                            }
                         }
                     }
-                    if ui.button(tr("Close")).clicked() {
+                    if (memory && self.memory.is_empty()) || (!memory && self.history.is_empty()) {
+                        ui.label(tr(if memory {
+                            "There's nothing saved in memory."
+                        } else {
+                            "There's no history yet."
+                        }));
+                    }
+                    if let Some(value) = selected {
+                        self.load(value);
                         self.panel = None;
                     }
                 });
+            ui.horizontal(|ui| {
+                if ui.button(tr("Clear")).clicked() {
+                    if memory {
+                        self.memory.clear();
+                    } else {
+                        self.history.clear();
+                    }
+                }
+                if ui.button(tr("Close")).clicked() {
+                    self.panel = None;
+                }
             });
+        });
+    }
+
+    /// Typed keys, paste and copy.
+    fn keyboard(&mut self, ui: &Ui) {
+        for event in ui.input(|i| i.events.clone()) {
+            match event {
+                egui::Event::Text(t) if !ui.input(|i| i.modifiers.alt) => match t.as_str() {
+                    "-" => self.command("−"),
+                    "*" => self.command("×"),
+                    "/" => self.command("÷"),
+                    "=" => self.calculate(),
+                    _ => self.command(&t),
+                },
+                egui::Event::Key {
+                    key, pressed: true, ..
+                } => match key {
+                    Key::Enter => self.calculate(),
+                    Key::Escape => self.command("C"),
+                    Key::Delete => self.command("CE"),
+                    Key::Backspace => self.command("⌫"),
+                    _ => {}
+                },
+                egui::Event::Paste(t) => {
+                    self.expression = t.chars().take(512).collect();
+                    self.result = None;
+                }
+                egui::Event::Copy => ui.ctx().copy_text(
+                    self.current_value()
+                        .as_ref()
+                        .map(rustcalc::format::scientific)
+                        .unwrap_or_else(|| self.expression.clone()),
+                ),
+                _ => {}
+            }
         }
     }
 
@@ -512,13 +520,13 @@ impl Scientific {
         if let Ok(value) = &result
             && self
                 .history
-                .last()
+                .back()
                 .is_none_or(|(previous, _)| previous != &expression)
         {
-            self.history.push((expression, value.clone()));
+            self.history.push_back((expression, value.clone()));
             // Keep the same number of entries as Standard.
             if self.history.len() > HISTORY_LIMIT {
-                self.history.remove(0);
+                self.history.pop_front();
             }
         }
         self.result = Some(result);

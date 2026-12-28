@@ -417,7 +417,7 @@ impl App {
                 ("\u{f758}", Action::MemorySubtract, "Subtract from memory"),
                 ("\u{f756}", Action::MemoryStore, "Store in memory"),
             ];
-            let has_memory = self.standard.memory.is_some();
+            let has_memory = self.standard.memory().is_some();
             for (i, (text, action, hint)) in memory.into_iter().enumerate() {
                 let enabled = i >= 2 || has_memory;
                 if control(
@@ -510,7 +510,7 @@ impl App {
                             Panel::History if self.standard.history.is_empty() => {
                                 ui.label(tr("There's no history yet."));
                             }
-                            Panel::Memory if self.standard.memory.is_none() => {
+                            Panel::Memory if self.standard.memory().is_none() => {
                                 ui.label(tr("There's nothing saved in memory."));
                             }
                             Panel::History => {

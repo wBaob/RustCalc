@@ -144,106 +144,122 @@ impl Graph {
                 self.editing = i == 1;
             }
         }
-        if !self.editing {
-            let dark = palette.ink == Color32::WHITE;
-            let mut paper = Palette::new(dark);
-            if dark {
-                paper.layered = Color32::from_gray(28);
-                paper.border = Color32::from_gray(58);
-                paper.muted = Color32::from_gray(200);
-            } else {
-                paper.layered = Color32::WHITE;
-                paper.border = Color32::from_gray(227);
-                paper.muted = Color32::BLACK;
-            }
-            self.plot(ui, bounds, paper);
-            if self.copy_pending {
-                if let Some(img) = ui.input(|i| {
-                    i.events.iter().find_map(|e| {
-                        if let egui::Event::Screenshot { image, .. } = e {
-                            Some(image.clone())
-                        } else {
-                            None
-                        }
-                    })
-                }) {
-                    ui.ctx()
-                        .copy_image(img.region(&bounds, Some(ui.ctx().pixels_per_point())));
-                    self.copy_pending = false;
-                } else {
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
-                    return;
-                }
-            }
-            for (i, (symbol, name)) in [
-                ("+", "Zoom in"),
-                ("−", "Zoom out"),
-                ("\u{e45e}", "Reset view"),
-                ("\u{e3b3}", "Trace"),
-                ("\u{e72d}", "Copy graph"),
-                ("\u{e3b4}", "Settings"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let b = if i < 3 {
-                    rect(
-                        right - 48.,
-                        bounds.bottom() - 120. + 37. * i as f32,
-                        40.,
-                        38.,
-                    )
-                } else {
-                    rect(right - 120. + 37. * (i - 3) as f32, top + 8., 38., 40.)
-                };
-                if crate::control(
-                    ui,
-                    b,
-                    if i < 2 {
-                        crate::caption(symbol, name, 18.)
-                    } else {
-                        crate::glyph(symbol, name, 16.)
-                    },
-                    if i == 3 && self.trace {
-                        crate::Tone::Accent
-                    } else {
-                        crate::Tone::Fill
-                    },
-                    Palette::new(true),
-                ) {
-                    match i {
-                        0 => self.half_width = (self.half_width / 1.5).max(0.001),
-                        1 => self.half_width = (self.half_width * 1.5).min(1e7),
-                        2 => {
-                            self.center = [0., 0.];
-                            self.half_width = 10.;
-                        }
-                        3 => self.trace = !self.trace,
-                        4 => {
-                            self.copy_pending = true;
-                            ui.ctx().request_repaint();
-                        }
-                        _ => self.settings = !self.settings,
-                    }
-                }
-            }
-            if self.settings {
-                egui::Window::new(tr("Settings"))
-                    .collapsible(false)
-                    .resizable(false)
-                    .open(&mut self.settings)
-                    .show(ui.ctx(), |ui| {
-                        if ui.button(self.angle.title()).clicked() {
-                            self.angle = self.angle.next();
-                        }
-                        ui.checkbox(&mut self.grid, tr("Grid"));
-                        ui.checkbox(&mut self.trace, tr("Trace"));
-                        ui.checkbox(&mut self.key_points, tr("Key points"));
-                    });
-            }
-            return;
+        if self.editing {
+            self.show_editor(ui, palette);
+        } else {
+            self.show_plot(ui, palette);
         }
+    }
+
+    /// The plot with its zoom, trace, copy and settings buttons.
+    fn show_plot(&mut self, ui: &mut Ui, palette: Palette) {
+        let bounds = ui.max_rect();
+        let right = bounds.right();
+        let top = bounds.top();
+        let dark = palette.ink == Color32::WHITE;
+        let mut paper = Palette::new(dark);
+        if dark {
+            paper.layered = Color32::from_gray(28);
+            paper.border = Color32::from_gray(58);
+            paper.muted = Color32::from_gray(200);
+        } else {
+            paper.layered = Color32::WHITE;
+            paper.border = Color32::from_gray(227);
+            paper.muted = Color32::BLACK;
+        }
+        self.plot(ui, bounds, paper);
+        if self.copy_pending {
+            if let Some(img) = ui.input(|i| {
+                i.events.iter().find_map(|e| {
+                    if let egui::Event::Screenshot { image, .. } = e {
+                        Some(image.clone())
+                    } else {
+                        None
+                    }
+                })
+            }) {
+                ui.ctx()
+                    .copy_image(img.region(&bounds, Some(ui.ctx().pixels_per_point())));
+                self.copy_pending = false;
+            } else {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                return;
+            }
+        }
+        for (i, (symbol, name)) in [
+            ("+", "Zoom in"),
+            ("−", "Zoom out"),
+            ("\u{e45e}", "Reset view"),
+            ("\u{e3b3}", "Trace"),
+            ("\u{e72d}", "Copy graph"),
+            ("\u{e3b4}", "Settings"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let b = if i < 3 {
+                rect(
+                    right - 48.,
+                    bounds.bottom() - 120. + 37. * i as f32,
+                    40.,
+                    38.,
+                )
+            } else {
+                rect(right - 120. + 37. * (i - 3) as f32, top + 8., 38., 40.)
+            };
+            if crate::control(
+                ui,
+                b,
+                if i < 2 {
+                    crate::caption(symbol, name, 18.)
+                } else {
+                    crate::glyph(symbol, name, 16.)
+                },
+                if i == 3 && self.trace {
+                    crate::Tone::Accent
+                } else {
+                    crate::Tone::Fill
+                },
+                Palette::new(true),
+            ) {
+                match i {
+                    0 => self.half_width = (self.half_width / 1.5).max(0.001),
+                    1 => self.half_width = (self.half_width * 1.5).min(1e7),
+                    2 => {
+                        self.center = [0., 0.];
+                        self.half_width = 10.;
+                    }
+                    3 => self.trace = !self.trace,
+                    4 => {
+                        self.copy_pending = true;
+                        ui.ctx().request_repaint();
+                    }
+                    _ => self.settings = !self.settings,
+                }
+            }
+        }
+        if self.settings {
+            egui::Window::new(tr("Settings"))
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut self.settings)
+                .show(ui.ctx(), |ui| {
+                    if ui.button(self.angle.title()).clicked() {
+                        self.angle = self.angle.next();
+                    }
+                    ui.checkbox(&mut self.grid, tr("Grid"));
+                    ui.checkbox(&mut self.trace, tr("Trace"));
+                    ui.checkbox(&mut self.key_points, tr("Key points"));
+                });
+        }
+    }
+
+    /// The expression list, the entry line and its keypad.
+    fn show_editor(&mut self, ui: &mut Ui, palette: Palette) {
+        let bounds = ui.max_rect();
+        let right = bounds.right();
+        let top = bounds.top();
         let keypad = Rect::from_min_max(
             egui::pos2(
                 bounds.left() + 4.,
