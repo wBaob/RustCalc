@@ -200,13 +200,24 @@ pub(super) fn fetch_rates() -> RateResult {
 
 /// Puts the US dollar first and the currency of the user's region second, so
 /// the converter opens on that pair. With dollars as the local currency,
-/// euros come second.
+/// euros come second. The rest follow by name.
 pub(super) fn order_rates(rows: &mut [Rate], local: Option<&str>) {
-    let second = local.filter(|code| *code != "USD").unwrap_or("EUR");
-    rows.sort_by_key(|rate| match rate.quote.as_str() {
-        "USD" => 0,
-        code if code == second => 1,
-        _ => 2,
+    let second = local
+        .filter(|code| *code != "USD" && rows.iter().any(|rate| rate.quote == *code))
+        .unwrap_or("EUR");
+    let russian = crate::russian();
+    rows.sort_by_cached_key(|rate| {
+        let rank = match rate.quote.as_str() {
+            "USD" => 0,
+            code if code == second => 1,
+            _ => 2,
+        };
+        let name = if rate.label.is_empty() {
+            super::currency_names::name(&rate.quote, russian).unwrap_or(&rate.quote)
+        } else {
+            &rate.label
+        };
+        (rank, name.to_owned())
     });
 }
 
@@ -311,7 +322,8 @@ mod tests {
         order_rates(&mut rows, Some("KZT"));
         assert_eq!(quotes(&rows), ["USD", "KZT", "AUD", "EUR"]);
         order_rates(&mut rows, Some("USD"));
-        assert_eq!(quotes(&rows), ["USD", "EUR", "KZT", "AUD"]);
+        assert_eq!(quotes(&rows), ["USD", "EUR", "AUD", "KZT"]);
+        // A region without its currency in the rates gets euros second.
         order_rates(&mut rows, Some("XXX"));
         assert_eq!(quotes(&rows)[..2], ["USD", "EUR"]);
     }

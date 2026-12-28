@@ -1145,8 +1145,10 @@ impl App {
                             ui.style_mut().override_font_id = Some(font(14.));
                             ui.visuals_mut().override_text_color = Some(palette.ink);
                             ui.visuals_mut().button_frame = false;
-                            // Keys typed over the open menu stay out of it.
-                            self.modes.show(self.page, ui, palette, !self.menu);
+                            // Keys typed over the open menu or a list, such as
+                            // Escape that closes it, stay out of the page.
+                            let typing = !self.menu && !egui::Popup::is_any_open(ui.ctx());
+                            self.modes.show(self.page, ui, palette, typing);
                         }
                     });
                     self.header(ui, bounds, palette, false);

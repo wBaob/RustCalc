@@ -311,6 +311,10 @@ impl Graph {
             egui::Window::new(tr("Settings"))
                 .collapsible(false)
                 .resizable(false)
+                // Under its button, clear of the title bar and the page's
+                // own buttons.
+                .pivot(Align2::RIGHT_TOP)
+                .default_pos(Pos2::new(right - 6., top + 52.))
                 .open(&mut self.settings)
                 .show(ui.ctx(), |ui| {
                     if ui.button(self.angle.title()).clicked() {
@@ -624,7 +628,8 @@ impl Graph {
                     Stroke::new(1.0_f32, palette.border),
                 );
             }
-            if y.abs() > step * 0.01 {
+            // The arrow and the y label take the top edge.
+            if y.abs() > step * 0.01 && p.y > bounds.top() + 16.0 {
                 painter.text(
                     Pos2::new(
                         p.x.clamp(bounds.left(), bounds.right() - 30.0) + 2.0,
