@@ -8,7 +8,14 @@
 
 ## Загрузка
 
-[Скачать калькулятор для Windows x64](https://github.com/wBaob/RustCalc/releases/latest/download/calculator-windows-x64.exe). Запустите EXE, установка не требуется. В каждом [выпуске](https://github.com/wBaob/RustCalc/releases/latest) также есть консольный калькулятор, ZIP-архив с обеими программами, контрольные суммы SHA-256 и готовые манифесты для Scoop и winget. Как включить подпись и публикацию в winget и Scoop, описано в [docs/publishing.ru.md](publishing.ru.md).
+[Скачайте RustCalc.exe](https://github.com/wBaob/RustCalc/releases/latest/download/RustCalc.exe) и запустите его, установка не требуется. В каждом [выпуске](https://github.com/wBaob/RustCalc/releases/latest) четыре файла:
+
+- **RustCalc.exe:** калькулятор для Windows x64.
+- **RustCalc-CLI.exe:** калькулятор для командной строки.
+- **RustCalc-ВЕРСИЯ.zip:** обе программы, README и лицензия.
+- **SHA256SUMS.txt:** контрольные суммы для проверки файлов.
+
+Как включить подпись и публикацию в winget и Scoop, описано в [docs/publishing.ru.md](publishing.ru.md).
 
 ## Язык
 

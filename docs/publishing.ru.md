@@ -23,9 +23,9 @@ Workflow выпуска умеет подписывать исполняемые
 
 ## winget
 
-Каждый выпуск уже содержит манифесты winget в `package-manifests-ВЕРСИЯ.zip`.
+Каждый запуск Release сохраняет манифесты winget и Scoop как артефакт **package-manifests** на странице запуска в Actions.
 
-1. Первую версию отправьте сами: сделайте форк [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) в свой аккаунт, положите три файла из архива манифестов в `manifests/w/wBaob/RustCalc/ВЕРСИЯ/` и откройте pull request. Можно и через `wingetcreate submit` или `komac` в Windows. Боты Microsoft проверят пакет, а рецензент его примет.
+1. Первую версию отправьте сами: сделайте форк [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) в свой аккаунт, положите три файла из папки `winget` этого артефакта в `manifests/w/wBaob/RustCalc/ВЕРСИЯ/` и откройте pull request. Можно и через `wingetcreate submit` или `komac` в Windows. Боты Microsoft проверят пакет, а рецензент его примет.
 2. Создайте классический personal access token с правом `public_repo` (fine-grained токены это действие не поддерживает) и сохраните его как секрет `WINGET_TOKEN`.
 
 Начиная со следующего выпуска задание **Submit to winget** само откроет pull request для каждой новой версии из вашего форка. Ставиться RustCalc будет командой `winget install wBaob.RustCalc`.
@@ -36,7 +36,7 @@ Scoop ставит программы из «вёдер» — Git-репозит
 
 1. Создайте публичный репозиторий `scoop-bucket` в своём аккаунте с папкой `bucket` (для начала хватит README).
 2. Создайте fine-grained personal access token с правом **Contents: read and write** только на этот репозиторий и сохраните его как секрет `SCOOP_BUCKET_TOKEN`.
-3. Один раз положите `rustcalc.json` из архива манифестов последнего выпуска в `bucket/` или дождитесь следующего выпуска.
+3. Один раз положите `rustcalc.json` из артефакта package-manifests последнего запуска Release в `bucket/` или дождитесь следующего выпуска.
 
 Дальше задание **Update the Scoop bucket** будет коммитить манифест при каждом выпуске. Установка у пользователей:
 

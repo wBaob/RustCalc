@@ -83,39 +83,48 @@ jobs:
       - name: Use the signed executables
         if: env.SIGNPATH_API_TOKEN != ''
         run: cp signed/calculator-gui.exe signed/calculator.exe target/release/
+      # The release lists only what people download: the app, the command-line
+      # calculator, a ZIP with both, and checksums. The app and the CLI keep
+      # the same names in every release, so /releases/latest/download/RustCalc.exe
+      # always gives the newest app. The ZIP holds a RustCalc folder without
+      # the version, so the winget and Scoop manifests point into it the same
+      # way each time.
       - name: Package
         run: |
-          name="RustCalc-$VERSION-windows-x64"
-          mkdir -p "dist/$name"
-          cp target/release/calculator-gui.exe target/release/calculator.exe README.md LICENSE "dist/$name/"
-          (cd dist && 7z a -tzip "$name.zip" "$name" > /dev/null && rm -r "$name")
-          # The same names as earlier releases, so links to the latest one keep working.
-          cp target/release/calculator-gui.exe dist/calculator-windows-x64.exe
-          cp target/release/calculator.exe dist/calculator-cli-windows-x64.exe
-          hash="$(sha256sum "dist/$name.zip" | cut -d' ' -f1)"
+          mkdir -p dist package/RustCalc
+          cp target/release/calculator-gui.exe dist/RustCalc.exe
+          cp target/release/calculator.exe dist/RustCalc-CLI.exe
+          cp dist/RustCalc.exe dist/RustCalc-CLI.exe README.md LICENSE package/RustCalc/
+          (cd package && 7z a -tzip "../dist/RustCalc-$VERSION.zip" RustCalc > /dev/null)
+          hash="$(sha256sum "dist/RustCalc-$VERSION.zip" | cut -d' ' -f1)"
           packaging/manifests.sh "$VERSION" "$hash" manifests
-          (cd manifests && 7z a -tzip "../dist/package-manifests-$VERSION.zip" . > /dev/null)
           (cd dist && sha256sum * > SHA256SUMS.txt)
       - name: Release notes
         run: |
           awk -v version="$VERSION" '
             /^## / { if (found) exit; found = index($0, "[" version "]") > 0; next }
             found { print }
-          ' CHANGELOG.md > notes.md
-          if [ ! -s notes.md ]; then
+          ' CHANGELOG.md > changes.md
+          if [ ! -s changes.md ]; then
             echo "CHANGELOG.md has no section for $VERSION." >&2
             exit 1
           fi
+          # A short guide to the files comes first, then the changes.
+          sed "s/{version}/$VERSION/g" packaging/download.md > notes.md
+          printf '\n## Changes\n' >> notes.md
+          cat changes.md >> notes.md
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         # A run from the Actions page creates the tag on the commit it built.
         run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "RustCalc $VERSION" --notes-file notes.md dist/*
-      - name: Keep the Scoop manifest for the bucket job
+      # The winget and Scoop manifests stay with the workflow run instead of
+      # the release's file list. The Scoop job reads them from here.
+      - name: Keep the package manifests
         uses: actions/upload-artifact@v4
         with:
-          name: scoop
-          path: manifests/rustcalc.json
+          name: package-manifests
+          path: manifests
     outputs:
       version: ${{ steps.version.outputs.version }}
 
@@ -136,7 +145,7 @@ jobs:
           identifier: wBaob.RustCalc
           version: ${{ needs.release.outputs.version }}
           release-tag: v${{ needs.release.outputs.version }}
-          installers-regex: 'RustCalc-.*-windows-x64\.zip$'
+          installers-regex: 'RustCalc-[0-9.]+\.zip$'
           token: ${{ secrets.WINGET_TOKEN }}
 
   # Writes the Scoop manifest into the wBaob/scoop-bucket repository once the
@@ -151,7 +160,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: env.SCOOP_BUCKET_TOKEN != ''
         with:
-          name: scoop
+          name: package-manifests
       - uses: actions/checkout@v4
         if: env.SCOOP_BUCKET_TOKEN != ''
         with:
