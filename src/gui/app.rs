@@ -78,6 +78,8 @@ pub(crate) struct App {
     applied_theme: Option<bool>,
     /// The window's size when it was last neither pinned nor maximized.
     window: Option<Vec2>,
+    /// Where the scroll bar of the navigation menu moved its list to.
+    menu_scroll: Option<f32>,
 }
 
 impl App {
@@ -417,7 +419,7 @@ impl App {
                 ("\u{f758}", Action::MemorySubtract, "Subtract from memory"),
                 ("\u{f756}", Action::MemoryStore, "Store in memory"),
             ];
-            let has_memory = self.standard.memory.is_some();
+            let has_memory = self.standard.memory().is_some();
             for (i, (text, action, hint)) in memory.into_iter().enumerate() {
                 let enabled = i >= 2 || has_memory;
                 if control(
@@ -510,7 +512,7 @@ impl App {
                             Panel::History if self.standard.history.is_empty() => {
                                 ui.label(tr("There's no history yet."));
                             }
-                            Panel::Memory if self.standard.memory.is_none() => {
+                            Panel::Memory if self.standard.memory().is_none() => {
                                 ui.label(tr("There's nothing saved in memory."));
                             }
                             Panel::History => {
@@ -591,7 +593,7 @@ impl App {
         }
         let width = bounds.width().min(256.0);
         let max_height = bounds.height();
-        egui::Area::new(Id::new("navigation"))
+        egui::Area::new(Id::unique("navigation"))
             .fade_in(false)
             .fixed_pos(bounds.min)
             .order(egui::Order::Foreground)
@@ -614,7 +616,11 @@ impl App {
                 );
                 ui.scope_builder(egui::UiBuilder::new().max_rect(items_rect), |ui| {
                     ui.set_clip_rect(items_rect);
-                    let mut out = egui::ScrollArea::vertical()
+                    let mut scroll = egui::ScrollArea::vertical();
+                    if let Some(offset) = self.menu_scroll.take() {
+                        scroll = scroll.vertical_scroll_offset(offset);
+                    }
+                    let out = scroll
                         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .auto_shrink([false, false])
                         .max_height(items_rect.height())
@@ -659,7 +665,7 @@ impl App {
                         let length =
                             (track.height() * items_rect.height() / out.content_size.y).max(20.);
                         let travel = track.height() - length;
-                        let y = track.top() + travel * out.state.offset.y / limit;
+                        let y = track.top() + travel * out.state.clamped_offset().y / limit;
                         let x = if wide {
                             area.right() - 7.
                         } else {
@@ -707,8 +713,8 @@ impl App {
                             };
                         }
                         if delta != 0. {
-                            out.state.offset.y = (out.state.offset.y + delta).clamp(0., limit);
-                            out.state.store(ctx, out.id);
+                            self.menu_scroll =
+                                Some((out.state.clamped_offset().y + delta).clamp(0., limit));
                             ctx.request_repaint();
                         }
                     }
@@ -931,10 +937,10 @@ impl App {
         );
         let drag = ui.interact(
             rect(offset * 1.4, 0., w - 138. - offset * 1.4, 32.),
-            Id::new("caption"),
+            Id::unique("caption"),
             Sense::click_and_drag(),
         );
-        drag.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "RustCalc"));
+        drag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "RustCalc"));
         if drag.double_clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
         } else if drag.drag_started() {
@@ -953,8 +959,8 @@ impl App {
         .enumerate()
         {
             let b = rect(w - 137. + 46. * i as f32, 1., 46., 32.);
-            let r = ui.interact(b, Id::new(("window", i)), Sense::click());
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr(name)));
+            let r = ui.interact(b, Id::unique(("window", i)), Sense::click());
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr(name)));
             let close = i == 2 && r.hovered();
             if r.hovered() {
                 ui.painter().rect_filled(
@@ -992,7 +998,7 @@ impl App {
                 (SouthEast, rect(w - 5., h - 5., 5., 5.)),
             ] {
                 let r = ui
-                    .interact(b, Id::new(("resize", dir as u8)), Sense::drag())
+                    .interact(b, Id::unique(("resize", dir as u8)), Sense::drag())
                     .on_hover_cursor(match dir {
                         North | South => egui::CursorIcon::ResizeVertical,
                         West | East => egui::CursorIcon::ResizeHorizontal,
@@ -1000,7 +1006,7 @@ impl App {
                         _ => egui::CursorIcon::ResizeNeSw,
                     });
                 r.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Other, true, tr("Resize window"))
+                    egui::WidgetInfo::labeled(egui::Role::Unknown, true, tr("Resize window"))
                 });
                 if r.drag_started() {
                     ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
@@ -1009,7 +1015,8 @@ impl App {
         }
     }
 
-    fn render(&mut self, ctx: &Context) {
+    fn render(&mut self, ui: &mut Ui) {
+        let ctx = &ui.ctx().clone();
         Language::System.activate();
         let dark = self.theme_is_dark(ctx);
         if self.applied_theme != Some(dark) {
@@ -1045,7 +1052,7 @@ impl App {
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(palette.bg))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 let mut bounds = ui.max_rect();
                 {
                     self.title_bar(ui, bounds, palette);
@@ -1110,8 +1117,8 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        self.render(ctx);
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.render(ui);
     }
 
     // egui makes the glyph atlas as wide as the largest texture the graphics
@@ -1235,14 +1242,17 @@ pub(crate) mod desktop_tests {
     use eframe::egui::{FontFamily, FontId};
 
     fn frame(ctx: &Context, app: &mut App, events: Vec<Event>) -> egui::FullOutput {
-        ctx.run(
+        let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, INIT_SIZE)),
                 events,
                 ..Default::default()
             },
-            |ctx| app.render(ctx),
-        )
+            |ui| app.render(ui),
+        );
+        // No renderer uploads textures in these tests.
+        output.textures_delta.clear();
+        output
     }
 
     #[test]

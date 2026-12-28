@@ -1,17 +1,23 @@
 [package]
-name = "calculator"
+name = "rustcalc"
 version = "2.7.1"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.95"
 description = "A graphical calculator for Windows and a command-line expression calculator"
 license = "MIT"
 repository = "https://github.com/wBaob/RustCalc"
 readme = "README.md"
+keywords = ["calculator", "decimal", "graphing", "egui", "windows"]
+categories = ["mathematics", "command-line-utilities", "gui"]
 default-run = "calculator"
 
 [lib]
 name = "rustcalc"
 path = "src/lib.rs"
+
+[[bin]]
+name = "calculator"
+path = "src/main.rs"
 
 [[bin]]
 name = "calculator-gui"
@@ -42,7 +48,7 @@ features = ["json", "native-tls"]
 optional = true
 
 [dependencies.eframe]
-version = "0.33.3"
+version = "0.38.1"
 optional = true
 default-features = false
 features = ["accesskit", "default_fonts", "glow"]
@@ -68,6 +74,10 @@ version = "0.4"
 [profile.release]
 lto = "thin"
 strip = "symbols"
+# One code generation unit optimizes across the whole crate, and aborting on
+# a panic drops the unwinding tables. Both make the executables smaller.
+codegen-units = 1
+panic = "abort"
 
 # These libraries handle icons, platform integration and network data.
 # Keep the calculation engines and renderer at the normal optimization level.
@@ -113,7 +123,7 @@ winresource = "0.1"
 # Windows is the supported desktop target. These backends let the GUI build and
 # its headless tests run on Linux, for example in CI.
 [target.'cfg(not(windows))'.dependencies.eframe]
-version = "0.33.3"
+version = "0.38.1"
 optional = true
 default-features = false
 features = ["x11", "wayland"]

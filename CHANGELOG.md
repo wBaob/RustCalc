@@ -12,6 +12,13 @@ Versions below correspond to the original commits and package versions in Cargo.
 - Read the factorial sign, as in `5!`, in every mode and in the CLI.
 - Let `min`, `max`, `gcd` and `lcm` take any number of arguments.
 - Read `0x1F`, `0o17` and `0b101` in the CLI, and write whole results in other bases with `hex(…)`, `oct(…)` and `bin(…)`.
+- Build the release executables with one code generation unit and abort on panic, which makes them about a fifth smaller.
+- Rename the Cargo package to `rustcalc` and give it keywords and categories. The executables keep their names.
+- Remove the shortcut for single integer products and quotients, so `1/7` keeps the same 100 digits as every other quotient.
+- Keep each history in a queue and Standard memory in one list, name the evaluator's size limits, and split the longest page methods of the desktop app.
+- Drop the trailing space from the name of millimeters of mercury.
+- Update eframe and egui from 0.33 to 0.38, which draw text with a new renderer. Building now needs Rust 1.95 or newer.
+- Sign the executables with SignPath, submit new versions to winget and update a Scoop bucket from the release workflow, once their secrets are set up as [docs/publishing.md](docs/publishing.md) explains.
 - Update zbus to 5.19.1, which fixes RUSTSEC-2026-0724, and drop the exception for it from the audit settings.
 
 ## [2.7.1](https://github.com/wBaob/RustCalc/releases/tag/v2.7.1)

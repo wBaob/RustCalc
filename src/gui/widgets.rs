@@ -2,7 +2,7 @@
 
 use crate::locale::{decimal, tr};
 use eframe::egui::{
-    self, Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo, WidgetType,
+    self, Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo,
 };
 
 #[derive(Clone, Copy)]
@@ -121,7 +121,7 @@ pub(crate) fn control(
             Sense::hover()
         },
     );
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, face.name));
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, face.name));
     if ui.is_rect_visible(bounds) {
         let fill = match (tone, response.hovered() || response.has_focus()) {
             (Tone::Accent, true) => palette.accent_hover,
@@ -216,11 +216,11 @@ pub(crate) fn label(
     let text = tr(text);
     let response = ui.interact(
         bounds,
-        ui.id()
+        ui.scope_id()
             .with((bounds.min.x.to_bits(), bounds.min.y.to_bits(), "label")),
         Sense::hover(),
     );
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, text));
     ui.painter()
         .with_clip_rect(bounds)
         .text(align.pos_in_rect(&bounds), align, text, font, color);

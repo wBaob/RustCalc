@@ -5,7 +5,11 @@ use bigdecimal::{BigDecimal as D, ToPrimitive};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use rustcalc::expr::Expr;
 use rustcalc::{Angle, precise};
-use std::{borrow::Cow, cell::RefCell};
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    sync::{Arc, Mutex},
+};
 
 pub(crate) struct Graph {
     equations: Vec<String>,
@@ -18,7 +22,10 @@ pub(crate) struct Graph {
     active: usize,
     second: bool,
     settings: bool,
+    /// Copy graph was pressed; the next frame asks for a screenshot.
     copy_pending: bool,
+    /// Where the screenshot for Copy graph arrives.
+    screenshot: Option<Arc<Mutex<Option<Arc<egui::ColorImage>>>>>,
     key_points: bool,
     parsed: Vec<Parsed>,
     samples: SampleCache,
@@ -37,6 +44,7 @@ impl Default for Graph {
             second: false,
             settings: false,
             copy_pending: false,
+            screenshot: None,
             key_points: false,
             parsed: Vec::new(),
             samples: SampleCache::default(),
@@ -144,106 +152,126 @@ impl Graph {
                 self.editing = i == 1;
             }
         }
-        if !self.editing {
-            let dark = palette.ink == Color32::WHITE;
-            let mut paper = Palette::new(dark);
-            if dark {
-                paper.layered = Color32::from_gray(28);
-                paper.border = Color32::from_gray(58);
-                paper.muted = Color32::from_gray(200);
-            } else {
-                paper.layered = Color32::WHITE;
-                paper.border = Color32::from_gray(227);
-                paper.muted = Color32::BLACK;
-            }
-            self.plot(ui, bounds, paper);
-            if self.copy_pending {
-                if let Some(img) = ui.input(|i| {
-                    i.events.iter().find_map(|e| {
-                        if let egui::Event::Screenshot { image, .. } = e {
-                            Some(image.clone())
-                        } else {
-                            None
-                        }
-                    })
-                }) {
-                    ui.ctx()
-                        .copy_image(img.region(&bounds, Some(ui.ctx().pixels_per_point())));
-                    self.copy_pending = false;
-                } else {
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
-                    return;
+        if self.editing {
+            self.show_editor(ui, palette);
+        } else {
+            self.show_plot(ui, palette);
+        }
+    }
+
+    /// The plot with its zoom, trace, copy and settings buttons.
+    fn show_plot(&mut self, ui: &mut Ui, palette: Palette) {
+        let bounds = ui.max_rect();
+        let right = bounds.right();
+        let top = bounds.top();
+        let dark = palette.ink == Color32::WHITE;
+        let mut paper = Palette::new(dark);
+        if dark {
+            paper.layered = Color32::from_gray(28);
+            paper.border = Color32::from_gray(58);
+            paper.muted = Color32::from_gray(200);
+        } else {
+            paper.layered = Color32::WHITE;
+            paper.border = Color32::from_gray(227);
+            paper.muted = Color32::BLACK;
+        }
+        self.plot(ui, bounds, paper);
+        if self.copy_pending {
+            // Capture this frame without the buttons, which aren't drawn yet.
+            self.copy_pending = false;
+            let slot = Arc::new(Mutex::new(None));
+            let (sink, ctx) = (Arc::clone(&slot), ui.ctx().clone());
+            ui.ctx().request_screenshot(move |image| {
+                if let Ok(mut sink) = sink.lock() {
+                    *sink = Some(image);
                 }
-            }
-            for (i, (symbol, name)) in [
-                ("+", "Zoom in"),
-                ("−", "Zoom out"),
-                ("\u{e45e}", "Reset view"),
-                ("\u{e3b3}", "Trace"),
-                ("\u{e72d}", "Copy graph"),
-                ("\u{e3b4}", "Settings"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let b = if i < 3 {
-                    rect(
-                        right - 48.,
-                        bounds.bottom() - 120. + 37. * i as f32,
-                        40.,
-                        38.,
-                    )
-                } else {
-                    rect(right - 120. + 37. * (i - 3) as f32, top + 8., 38., 40.)
-                };
-                if crate::control(
-                    ui,
-                    b,
-                    if i < 2 {
-                        crate::caption(symbol, name, 18.)
-                    } else {
-                        crate::glyph(symbol, name, 16.)
-                    },
-                    if i == 3 && self.trace {
-                        crate::Tone::Accent
-                    } else {
-                        crate::Tone::Fill
-                    },
-                    Palette::new(true),
-                ) {
-                    match i {
-                        0 => self.half_width = (self.half_width / 1.5).max(0.001),
-                        1 => self.half_width = (self.half_width * 1.5).min(1e7),
-                        2 => {
-                            self.center = [0., 0.];
-                            self.half_width = 10.;
-                        }
-                        3 => self.trace = !self.trace,
-                        4 => {
-                            self.copy_pending = true;
-                            ui.ctx().request_repaint();
-                        }
-                        _ => self.settings = !self.settings,
-                    }
-                }
-            }
-            if self.settings {
-                egui::Window::new(tr("Settings"))
-                    .collapsible(false)
-                    .resizable(false)
-                    .open(&mut self.settings)
-                    .show(ui.ctx(), |ui| {
-                        if ui.button(self.angle.title()).clicked() {
-                            self.angle = self.angle.next();
-                        }
-                        ui.checkbox(&mut self.grid, tr("Grid"));
-                        ui.checkbox(&mut self.trace, tr("Trace"));
-                        ui.checkbox(&mut self.key_points, tr("Key points"));
-                    });
-            }
+                ctx.request_repaint();
+            });
+            self.screenshot = Some(slot);
             return;
         }
+        let shot = self
+            .screenshot
+            .as_ref()
+            .and_then(|slot| slot.lock().ok()?.take());
+        if let Some(image) = shot {
+            ui.ctx()
+                .copy_image(image.region(&bounds, Some(ui.ctx().pixels_per_point())));
+            self.screenshot = None;
+        }
+        for (i, (symbol, name)) in [
+            ("+", "Zoom in"),
+            ("−", "Zoom out"),
+            ("\u{e45e}", "Reset view"),
+            ("\u{e3b3}", "Trace"),
+            ("\u{e72d}", "Copy graph"),
+            ("\u{e3b4}", "Settings"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let b = if i < 3 {
+                rect(
+                    right - 48.,
+                    bounds.bottom() - 120. + 37. * i as f32,
+                    40.,
+                    38.,
+                )
+            } else {
+                rect(right - 120. + 37. * (i - 3) as f32, top + 8., 38., 40.)
+            };
+            if crate::control(
+                ui,
+                b,
+                if i < 2 {
+                    crate::caption(symbol, name, 18.)
+                } else {
+                    crate::glyph(symbol, name, 16.)
+                },
+                if i == 3 && self.trace {
+                    crate::Tone::Accent
+                } else {
+                    crate::Tone::Fill
+                },
+                Palette::new(true),
+            ) {
+                match i {
+                    0 => self.half_width = (self.half_width / 1.5).max(0.001),
+                    1 => self.half_width = (self.half_width * 1.5).min(1e7),
+                    2 => {
+                        self.center = [0., 0.];
+                        self.half_width = 10.;
+                    }
+                    3 => self.trace = !self.trace,
+                    4 => {
+                        self.copy_pending = true;
+                        ui.ctx().request_repaint();
+                    }
+                    _ => self.settings = !self.settings,
+                }
+            }
+        }
+        if self.settings {
+            egui::Window::new(tr("Settings"))
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut self.settings)
+                .show(ui.ctx(), |ui| {
+                    if ui.button(self.angle.title()).clicked() {
+                        self.angle = self.angle.next();
+                    }
+                    ui.checkbox(&mut self.grid, tr("Grid"));
+                    ui.checkbox(&mut self.trace, tr("Trace"));
+                    ui.checkbox(&mut self.key_points, tr("Key points"));
+                });
+        }
+    }
+
+    /// The expression list, the entry line and its keypad.
+    fn show_editor(&mut self, ui: &mut Ui, palette: Palette) {
+        let bounds = ui.max_rect();
+        let right = bounds.right();
+        let top = bounds.top();
         let keypad = Rect::from_min_max(
             egui::pos2(
                 bounds.left() + 4.,
@@ -403,7 +431,7 @@ impl Graph {
                             let field = ui.add_sized(
                                 [entry.width() - 75., 44.],
                                 egui::TextEdit::singleline(equation)
-                                    .vertical_align(egui::Align::Center)
+                                    .align(egui::Align2::LEFT_CENTER)
                                     .hint_text(tr("Enter an expression"))
                                     .desired_width(entry.width() - 62.0)
                                     .char_limit(512),
@@ -452,7 +480,7 @@ impl Graph {
     }
 
     fn plot(&mut self, ui: &Ui, bounds: Rect, palette: Palette) {
-        let response = ui.interact(bounds, ui.id().with("plot"), Sense::click_and_drag());
+        let response = ui.interact(bounds, ui.scope_id().with("plot"), Sense::click_and_drag());
         let pointer = ui.input(|i| i.pointer.hover_pos());
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);

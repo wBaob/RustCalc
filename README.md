@@ -8,7 +8,7 @@ A calculator for Windows written in Rust, modeled on Windows Calculator, with a 
 
 ## Download
 
-[Download the Windows x64 calculator](https://github.com/wBaob/RustCalc/releases/latest/download/calculator-windows-x64.exe) and run the EXE. No installation is required. Each [release](https://github.com/wBaob/RustCalc/releases/latest) also has the command-line calculator, a ZIP with both programs, SHA-256 checksums and ready Scoop and winget manifests.
+[Download the Windows x64 calculator](https://github.com/wBaob/RustCalc/releases/latest/download/calculator-windows-x64.exe) and run the EXE. No installation is required. Each [release](https://github.com/wBaob/RustCalc/releases/latest) also has the command-line calculator, a ZIP with both programs, SHA-256 checksums and ready Scoop and winget manifests. [docs/publishing.md](docs/publishing.md) explains how to turn on code signing and publishing to winget and Scoop.
 
 ## Language
 
@@ -38,7 +38,7 @@ In Standard, Enter evaluates, Esc resets, Delete clears the current entry, Backs
 
 ## Build and test
 
-Use Rust 1.88 or newer. On Windows GNU, include MinGW-w64 `as.exe` and `dlltool.exe` in PATH. The desktop app targets Windows, but it also builds on Linux so that its headless tests can run there. GitHub Actions runs formatting, Clippy and the tests on Linux and Windows for every push and pull request, and checks the dependencies for security advisories every week. On Windows, `build.rs` adds the icon and version details to the executables.
+Use Rust 1.95 or newer. On Windows GNU, include MinGW-w64 `as.exe` and `dlltool.exe` in PATH. The desktop app targets Windows, but it also builds on Linux so that its headless tests can run there. GitHub Actions runs formatting, Clippy and the tests on Linux and Windows for every push and pull request, and checks the dependencies for security advisories every week. On Windows, `build.rs` adds the icon and version details to the executables.
 
 ```sh
 cargo run --locked --features gui --bin calculator-gui

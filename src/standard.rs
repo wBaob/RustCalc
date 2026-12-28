@@ -3,6 +3,7 @@
 use crate::CalcError;
 use crate::format::standard as format_number;
 use bigdecimal::{BigDecimal as D, Zero};
+use std::collections::VecDeque;
 
 /// How many calculations a history keeps before dropping the oldest.
 pub const HISTORY_LIMIT: usize = 100;
@@ -113,9 +114,9 @@ pub struct Calculator {
     repeat: Option<(Operator, D)>,
     equation: String,
     unary_operand: Option<String>,
-    pub memory: Option<D>,
-    saved_memory: Vec<D>,
-    pub history: Vec<HistoryItem>,
+    /// Memory items, the current one first, as the memory panel lists them.
+    memory: Vec<D>,
+    pub history: VecDeque<HistoryItem>,
 }
 
 impl Calculator {
@@ -140,18 +141,18 @@ impl Calculator {
         &self.equation
     }
 
+    /// The value that MR recalls and M+ and M− change.
+    pub fn memory(&self) -> Option<&D> {
+        self.memory.first()
+    }
+
     pub fn memory_items(&self) -> impl Iterator<Item = D> + '_ {
-        self.memory
-            .clone()
-            .into_iter()
-            .chain(self.saved_memory.iter().cloned())
+        self.memory.iter().cloned()
     }
 
     /// Puts back memory items in the order `memory_items` lists them.
     pub fn restore_memory(&mut self, items: impl IntoIterator<Item = D>) {
-        let mut items = items.into_iter();
-        self.memory = items.next();
-        self.saved_memory = items.collect();
+        self.memory = items.into_iter().collect();
     }
 
     pub fn recall_memory(&mut self, index: usize) {
@@ -210,10 +211,7 @@ impl Calculator {
             Action::Percent | Action::Square | Action::Root | Action::Inverse => {
                 self.transform(action);
             }
-            Action::MemoryClear => {
-                self.memory = None;
-                self.saved_memory.clear();
-            }
+            Action::MemoryClear => self.memory.clear(),
             Action::MemoryRecall => self.recall_memory(0),
             Action::MemoryAdd | Action::MemorySubtract | Action::MemoryStore => {
                 self.update_memory(action);
@@ -341,12 +339,12 @@ impl Calculator {
             Ok(result) => {
                 self.repeat = Some((operator, right));
                 self.entry = Entry::Result(result.clone());
-                self.history.push(HistoryItem {
+                self.history.push_back(HistoryItem {
                     expression: self.equation.clone(),
                     result,
                 });
                 if self.history.len() > HISTORY_LIMIT {
-                    self.history.remove(0);
+                    self.history.pop_front();
                 }
             }
             Err(error) => self.fail(error),
@@ -412,20 +410,19 @@ impl Calculator {
         let Some(value) = self.entry.value() else {
             return;
         };
-        let previous = self.memory.clone().unwrap_or_default();
-        let updated = match action {
-            Action::MemoryAdd => Operator::Add.apply(previous, value),
-            Action::MemorySubtract => Operator::Subtract.apply(previous, value),
-            Action::MemoryStore => {
-                if let Some(previous) = self.memory.take() {
-                    self.saved_memory.insert(0, previous);
-                }
-                Ok(value)
-            }
-            _ => unreachable!(),
+        if matches!(action, Action::MemoryStore) {
+            self.memory.insert(0, value);
+            return;
+        }
+        let previous = self.memory().cloned().unwrap_or_default();
+        let updated = if matches!(action, Action::MemoryAdd) {
+            Operator::Add.apply(previous, value)
+        } else {
+            Operator::Subtract.apply(previous, value)
         };
         match updated {
-            Ok(updated) => self.memory = Some(updated),
+            Ok(updated) if self.memory.is_empty() => self.memory.push(updated),
+            Ok(updated) => self.memory[0] = updated,
             Err(error) => self.fail(error),
         }
     }
@@ -533,9 +530,9 @@ mod tests {
         }
         assert_eq!(calculator.display(), "220");
         calculator.press(MemorySubtract);
-        assert_eq!(calculator.memory, Some(D::zero()));
+        assert_eq!(calculator.memory(), Some(&D::zero()));
         calculator.press(MemoryClear);
-        assert_eq!(calculator.memory, None);
+        assert_eq!(calculator.memory(), None);
     }
 
     #[test]

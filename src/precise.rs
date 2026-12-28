@@ -3,9 +3,24 @@
 
 use crate::Angle;
 use crate::expr::{Expr, Op, Syntax, Token};
+use astro_float_num::{BigFloat as F, Consts, Radix, RoundingMode};
 use bigdecimal::{BigDecimal as D, ToPrimitive, Zero, num_bigint::BigInt};
+use std::cell::RefCell;
 use std::fmt;
 use std::sync::LazyLock;
+
+/// Largest binary exponent of a float result that is converted back to a
+/// decimal, about 10^9900. Larger results are out of range.
+const MAX_FLOAT_EXPONENT: u32 = 33_000;
+/// Most decimal places a value on the evaluation stack may have.
+const MAX_FRACTION_DIGITS: u64 = 2048;
+/// Most significant digits a value on the evaluation stack may have.
+const MAX_DIGITS: u64 = 4096;
+
+thread_local! {
+    /// Constants that astro-float computes once per thread.
+    static CACHE: RefCell<Option<Consts>> = RefCell::new(Consts::new().ok());
+}
 
 // Keep guard digits during argument reduction and the Taylor recurrence.
 static SCALE: LazyLock<BigInt> = LazyLock::new(|| BigInt::from(10).pow(64));
@@ -86,10 +101,6 @@ fn trig(name: &str, x: D, angle: Angle) -> Option<D> {
     Some(D::new(value, 64))
 }
 
-use astro_float_num::{BigFloat as F, Consts, Radix, RoundingMode};
-thread_local! {
-    static CACHE: std::cell::RefCell<Option<Consts>> = std::cell::RefCell::new(Consts::new().ok());
-}
 /// Bits of precision for functions evaluated in binary floating point.
 const FLOAT_BITS: usize = 256;
 static PI_DECIMAL: LazyLock<D> = LazyLock::new(|| D::new(PI.clone(), 64));
@@ -310,7 +321,9 @@ fn to_decimal(y: &F, growth: bool, c: &mut Consts) -> Result<D, EvalError> {
     if y.is_inf() {
         return Err(if growth { OutOfRange } else { Undefined });
     }
-    if y.exponent().is_some_and(|e| e.unsigned_abs() > 33000) {
+    if y.exponent()
+        .is_some_and(|e| e.unsigned_abs() > MAX_FLOAT_EXPONENT)
+    {
         return Err(OutOfRange);
     }
     y.format(Radix::Dec, RoundingMode::ToEven, c)
@@ -634,23 +647,6 @@ pub fn compute(text: &str, angle: Angle) -> Result<D, EvalError> {
     if text.len() > 1024 {
         return Err(EvalError::InvalidExpression);
     }
-    // Avoid allocating a token stack for a single integer product or quotient.
-    if let Some(i) = text.bytes().position(|b| !b.is_ascii_digit()) {
-        let op = text.as_bytes()[i];
-        if matches!(op, b'*' | b'/')
-            && i > 0
-            && let (Ok(a), Ok(b)) = (text[..i].parse::<u64>(), text[i + 1..].parse::<u64>())
-        {
-            if op == b'*' {
-                return Ok(D::from(u128::from(a) * u128::from(b)));
-            }
-            // Reserve at least three guard digits even for 1/99.
-            if a <= 340 && (1..=99).contains(&b) {
-                let scaled = u128::from(a) * 10u128.pow(36);
-                return Ok(D::new((scaled / u128::from(b)).into(), 36));
-            }
-        }
-    }
     let expr = Expr::parse(text, Syntax::default()).map_err(|_| EvalError::InvalidExpression)?;
     evaluate(&expr, angle, None, None, &mut Vec::new())
 }
@@ -814,7 +810,9 @@ pub fn evaluate_with(
                 (value, inexact)
             }
         };
-        if value.fractional_digit_count().unsigned_abs() > 2048 || value.digits() > 4096 {
+        if value.fractional_digit_count().unsigned_abs() > MAX_FRACTION_DIGITS
+            || value.digits() > MAX_DIGITS
+        {
             return Err(EvalError::OutOfRange);
         }
         let i = stack.len();

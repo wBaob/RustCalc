@@ -8,7 +8,7 @@
 
 ## Загрузка
 
-[Скачать калькулятор для Windows x64](https://github.com/wBaob/RustCalc/releases/latest/download/calculator-windows-x64.exe). Запустите EXE, установка не требуется. В каждом [выпуске](https://github.com/wBaob/RustCalc/releases/latest) также есть консольный калькулятор, ZIP-архив с обеими программами, контрольные суммы SHA-256 и готовые манифесты для Scoop и winget.
+[Скачать калькулятор для Windows x64](https://github.com/wBaob/RustCalc/releases/latest/download/calculator-windows-x64.exe). Запустите EXE, установка не требуется. В каждом [выпуске](https://github.com/wBaob/RustCalc/releases/latest) также есть консольный калькулятор, ZIP-архив с обеими программами, контрольные суммы SHA-256 и готовые манифесты для Scoop и winget. Как включить подпись и публикацию в winget и Scoop, описано в [docs/publishing.ru.md](publishing.ru.md).
 
 ## Язык
 
@@ -38,7 +38,7 @@
 
 ## Сборка и проверка
 
-Установите Rust 1.88 или новее. Для Windows GNU добавьте в PATH каталог с `as.exe` и `dlltool.exe` из MinGW-w64. Графическое приложение предназначено для Windows, но собирается и на Linux, чтобы там можно было запускать его тесты без окна. GitHub Actions проверяет форматирование, Clippy и тесты на Linux и Windows при каждом push и pull request, а раз в неделю проверяет зависимости на известные уязвимости. В Windows `build.rs` добавляет в исполняемые файлы значок и сведения о версии.
+Установите Rust 1.95 или новее. Для Windows GNU добавьте в PATH каталог с `as.exe` и `dlltool.exe` из MinGW-w64. Графическое приложение предназначено для Windows, но собирается и на Linux, чтобы там можно было запускать его тесты без окна. GitHub Actions проверяет форматирование, Clippy и тесты на Linux и Windows при каждом push и pull request, а раз в неделю проверяет зависимости на известные уязвимости. В Windows `build.rs` добавляет в исполняемые файлы значок и сведения о версии.
 
 ```sh
 cargo run --locked --features gui --bin calculator-gui
