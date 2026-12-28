@@ -15,6 +15,9 @@ const HELP_RU: &str = "\
 Аргументы функций разделяются точкой с запятой: root(8; 3), logbase(8; 2).
 Знак умножения можно опустить: 2pi, 3(1 + 2). Понимаются π, √, ², ³.
 Запятая отделяет дробную часть: 1,5 — это полтора.
+Факториал: 5! или fact(5). min, max, gcd и lcm принимают любое число аргументов.
+Целые числа можно писать как 0x1F, 0o17 и 0b101, а hex(255), oct(…) и bin(…)
+выводят целый результат в другой системе счисления.
 Переменные: a = 5, затем a * 2. ans — последний результат.
 Перевод единиц: convert 5 km mi, convert 100 °F °C или convert 1 ГБ МБ.
 Введите выражение (например, (2 + 3) * 4) или «выход».
@@ -33,6 +36,9 @@ Functions include sqrt, sin, ln, fact, gcd, nCr, round and rand(), and the
 constants pi and e. Separate function arguments with a semicolon: root(8; 3).
 The multiplication sign can be left out: 2pi, 3(1 + 2). π, √, ² and ³ work too.
 A comma is a decimal separator: 1,5 is one and a half.
+Factorial: 5! or fact(5). min, max, gcd and lcm take any number of arguments.
+Integers can be written as 0x1F, 0o17 and 0b101, and hex(255), oct(…) and
+bin(…) write a whole result in another base.
 Variables: a = 5, then a * 2. ans is the last result.
 Unit conversion: convert 5 km mi, convert 100 °F °C or convert 1 GB MB.
 Enter an expression such as (2 + 3) * 4, or exit.
@@ -47,6 +53,7 @@ Usage: calculator [options] [expression]
 /// Commas are decimal separators here, as in Russian: 1,5 is 1.5.
 const SYNTAX: Syntax = Syntax {
     decimal_comma: true,
+    radix_prefixes: true,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +118,8 @@ enum Failure {
     /// `convert` without an amount and two units.
     ConvertUsage,
     UnknownUnit(String),
+    /// `hex`, `oct` or `bin` of a number that is not whole.
+    NotWhole(&'static str),
     /// Two units that measure different things, such as km and kg.
     IncompatibleUnits(String, String),
 }
@@ -137,6 +146,7 @@ impl Failure {
                 "write convert, an amount and two units, as in convert 5 km mi".into()
             }
             Self::UnknownUnit(unit) => format!("unknown unit '{unit}'"),
+            Self::NotWhole(name) => format!("'{name}' writes only whole numbers"),
             Self::IncompatibleUnits(from, to) => {
                 format!("'{from}' and '{to}' measure different things")
             }
@@ -183,6 +193,7 @@ impl Failure {
                 "Напишите convert, количество и две единицы, например convert 5 km mi.".into()
             }
             Self::UnknownUnit(unit) => format!("Неизвестная единица «{unit}»."),
+            Self::NotWhole(name) => format!("«{name}» записывает только целые числа."),
             Self::IncompatibleUnits(from, to) => {
                 format!("«{from}» и «{to}» измеряют разные величины.")
             }
@@ -196,6 +207,19 @@ struct Session {
     variables: HashMap<String, D>,
     answer: Option<D>,
     stack: Vec<D>,
+}
+
+/// Splits `hex(expression)`, `oct(…)` or `bin(…)`, which write a whole result
+/// in another base.
+fn radix_output(line: &str) -> Option<(&'static str, u32, &'static str, &str)> {
+    let line = line.trim();
+    [("hex", 16, "0x"), ("oct", 8, "0o"), ("bin", 2, "0b")]
+        .into_iter()
+        .find_map(|(name, radix, prefix)| {
+            let inner = line.strip_prefix(name)?.trim_start().strip_prefix('(')?;
+            let inner = inner.strip_suffix(')')?;
+            Some((name, radix, prefix, inner))
+        })
 }
 
 /// Splits `name = expression` when the left side is a plain name.
@@ -268,6 +292,23 @@ impl Session {
             let text = show(&value);
             self.answer = Some(value);
             return Ok(text);
+        }
+        if let Some((name, radix, prefix, expression)) = radix_output(line) {
+            let value = self.evaluate(expression, options.angle)?;
+            let (whole, scale) = value.normalized().into_bigint_and_exponent();
+            if scale > 0 {
+                return Err(Failure::NotWhole(name));
+            }
+            let whole =
+                whole * bigdecimal::num_bigint::BigInt::from(10).pow(scale.unsigned_abs() as u32);
+            let digits = whole.magnitude().to_str_radix(radix).to_uppercase();
+            let sign = if whole.sign() == bigdecimal::num_bigint::Sign::Minus {
+                "-"
+            } else {
+                ""
+            };
+            self.answer = Some(value);
+            return Ok(format!("{sign}{prefix}{digits}"));
         }
         if let Some((name, expression)) = assignment(line) {
             if matches!(name, "ans" | "pi" | "e") || precise::is_function(name) {
@@ -633,6 +674,20 @@ mod tests {
         assert_eq!(calculate(&flat).as_deref(), Ok("1001"));
         assert!(calculate(&"9".repeat(10_000)).is_err());
         assert!(calculate("10^1000000").is_err());
+    }
+
+    #[test]
+    fn reads_and_writes_other_bases() {
+        let mut session = Session::default();
+        let mut line = |text: &str| session.line(text, RUSSIAN);
+        assert_eq!(line("0x1F + 0b1"), Ok("32".into()));
+        assert_eq!(line("0o17"), Ok("15".into()));
+        assert_eq!(line("hex(255)"), Ok("0xFF".into()));
+        assert_eq!(line("bin(ans - 250)"), Ok("0b101".into()));
+        assert_eq!(line("oct(-8)"), Ok("-0o10".into()));
+        assert_eq!(line("hex(1,5)"), Err(Failure::NotWhole("hex")));
+        assert_eq!(line("hex(2^64)"), Ok("0x10000000000000000".into()));
+        assert_eq!(line("5! + min(4; 2; 8)"), Ok("122".into()));
     }
 
     #[test]

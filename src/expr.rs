@@ -9,7 +9,8 @@
 //! A multiplication sign may be left out before a parenthesis, a name or a
 //! root sign, and before a number that follows a name or a parenthesis:
 //! `2x`, `2pi`, `3(1+2)`, `(1+2)(3+4)` and `x 2` multiply, while `2 3` is an
-//! error and `x2` is a name. The parser also reads `π`, `√x`, `∛x`, `x²` and `x³`.
+//! error and `x2` is a name. The parser also reads `π`, `√x`, `∛x`, `x²`, `x³`
+//! and the factorial `x!`.
 
 use bigdecimal::BigDecimal as D;
 use std::fmt;
@@ -91,6 +92,9 @@ pub struct Syntax {
     /// Read `,` as a decimal separator. Function arguments are then separated
     /// only by `;`, which every syntax accepts.
     pub decimal_comma: bool,
+    /// Read `0x1F`, `0o17` and `0b101` as hexadecimal, octal and binary
+    /// integers. Off where `x` is a variable, so that `0x` stays `0 * x`.
+    pub radix_prefixes: bool,
 }
 
 /// A parsed expression in reverse Polish notation.
@@ -261,12 +265,19 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// Reads `²` and `³` after an operand as powers of that operand.
+    /// Reads `²` and `³` after an operand as powers of that operand, and `!`
+    /// as its factorial.
     fn superscripts(&mut self) {
         loop {
             let exponent = match self.peek() {
                 Some('²') => 2,
                 Some('³') => 3,
+                Some('!') => {
+                    self.bump();
+                    self.output.push(Token::Func("fact".into(), 1));
+                    self.after_number = false;
+                    continue;
+                }
                 _ => return,
             };
             self.bump();
@@ -274,6 +285,35 @@ impl Parser<'_> {
             self.output.push(Token::Binary(Op::Pow));
             self.after_number = false;
         }
+    }
+
+    /// Reads an integer with a `0x`, `0o` or `0b` prefix, if one starts here.
+    fn prefixed_integer(&mut self) -> Result<bool, ParseError> {
+        let rest = self.rest().as_bytes();
+        let radix = match (rest.first(), rest.get(1)) {
+            (Some(b'0'), Some(b'x' | b'X')) => 16,
+            (Some(b'0'), Some(b'o' | b'O')) => 8,
+            (Some(b'0'), Some(b'b' | b'B')) => 2,
+            _ => return Ok(false),
+        };
+        let digits = rest[2..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+            .count();
+        let literal = &self.text[self.pos..self.pos + 2 + digits];
+        let body: String = literal[2..].chars().filter(|&c| c != '_').collect();
+        if body.is_empty() || !body.chars().all(|c| c.is_digit(radix)) {
+            return Err(ParseError::InvalidNumber(literal.to_owned()));
+        }
+        if body.len() > MAX_LITERAL_DIGITS {
+            return Err(ParseError::NumberTooLong);
+        }
+        let value = bigdecimal::num_bigint::BigInt::parse_bytes(body.as_bytes(), radix)
+            .ok_or_else(|| ParseError::InvalidNumber(literal.to_owned()))?;
+        self.pos += 2 + digits;
+        self.output.push(Token::Number(D::from(value)));
+        self.after_number = true;
+        Ok(true)
     }
 
     fn close_paren(&mut self) -> Result<(), ParseError> {
@@ -339,6 +379,9 @@ impl Parser<'_> {
     }
 
     fn number(&mut self) -> Result<(), ParseError> {
+        if self.syntax.radix_prefixes && self.prefixed_integer()? {
+            return Ok(());
+        }
         let comma = self.syntax.decimal_comma;
         let start = self.pos;
         let mut digits = self.digits();
@@ -445,6 +488,7 @@ mod tests {
     fn reads_decimal_commas_only_when_asked() {
         let comma = Syntax {
             decimal_comma: true,
+            ..Syntax::default()
         };
         let expr = Expr::parse("1,5 + ,5", comma).unwrap();
         assert_eq!(
@@ -529,5 +573,28 @@ mod tests {
         assert!(flat.parse::<Expr>().is_ok());
         let long = "1".repeat(MAX_LITERAL_DIGITS + 1);
         assert_eq!(long.parse::<Expr>(), Err(ParseError::NumberTooLong));
+    }
+
+    #[test]
+    fn reads_factorial_signs_and_radix_prefixes() {
+        assert_eq!(rpn("3!"), "3 fact/1");
+        assert_eq!(rpn("2^3!"), "2 3 fact/1 ^");
+        assert_eq!(rpn("-3!"), "3 fact/1 neg");
+        assert_eq!(rpn("(1+2)!²"), "1 2 + fact/1 2 ^");
+        // Without prefixes, 0x is a product, as Graphing needs.
+        assert_eq!(rpn("0x"), "0 x *");
+        let prefixes = Syntax {
+            radix_prefixes: true,
+            ..Syntax::default()
+        };
+        let parse = |text| Expr::parse(text, prefixes).map(|e| e.tokens().to_vec());
+        assert_eq!(parse("0x1F"), Ok(vec![Token::Number(D::from(31))]));
+        assert_eq!(parse("0b1010_1010"), Ok(vec![Token::Number(D::from(170))]));
+        assert_eq!(parse("0o17"), Ok(vec![Token::Number(D::from(15))]));
+        assert_eq!(
+            parse("0b102"),
+            Err(ParseError::InvalidNumber("0b102".into()))
+        );
+        assert_eq!(parse("0x"), Err(ParseError::InvalidNumber("0x".into())));
     }
 }
