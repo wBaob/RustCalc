@@ -17,6 +17,7 @@ Versions below correspond to the original commits and package versions in Cargo.
 - Remove the shortcut for single integer products and quotients, so `1/7` keeps the same 100 digits as every other quotient.
 - Keep each history in a queue and Standard memory in one list, name the evaluator's size limits, and split the longest page methods of the desktop app.
 - Drop the trailing space from the name of millimeters of mercury.
+- Update eframe and egui from 0.33 to 0.38, which draw text with a new renderer. Building now needs Rust 1.95 or newer.
 - Update zbus to 5.19.1, which fixes RUSTSEC-2026-0724, and drop the exception for it from the audit settings.
 
 ## [2.7.1](https://github.com/wBaob/RustCalc/releases/tag/v2.7.1)

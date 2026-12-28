@@ -5,7 +5,11 @@ use bigdecimal::{BigDecimal as D, ToPrimitive};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use rustcalc::expr::Expr;
 use rustcalc::{Angle, precise};
-use std::{borrow::Cow, cell::RefCell};
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    sync::{Arc, Mutex},
+};
 
 pub(crate) struct Graph {
     equations: Vec<String>,
@@ -18,7 +22,10 @@ pub(crate) struct Graph {
     active: usize,
     second: bool,
     settings: bool,
+    /// Copy graph was pressed; the next frame asks for a screenshot.
     copy_pending: bool,
+    /// Where the screenshot for Copy graph arrives.
+    screenshot: Option<Arc<Mutex<Option<Arc<egui::ColorImage>>>>>,
     key_points: bool,
     parsed: Vec<Parsed>,
     samples: SampleCache,
@@ -37,6 +44,7 @@ impl Default for Graph {
             second: false,
             settings: false,
             copy_pending: false,
+            screenshot: None,
             key_points: false,
             parsed: Vec::new(),
             samples: SampleCache::default(),
@@ -169,23 +177,27 @@ impl Graph {
         }
         self.plot(ui, bounds, paper);
         if self.copy_pending {
-            if let Some(img) = ui.input(|i| {
-                i.events.iter().find_map(|e| {
-                    if let egui::Event::Screenshot { image, .. } = e {
-                        Some(image.clone())
-                    } else {
-                        None
-                    }
-                })
-            }) {
-                ui.ctx()
-                    .copy_image(img.region(&bounds, Some(ui.ctx().pixels_per_point())));
-                self.copy_pending = false;
-            } else {
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
-                return;
-            }
+            // Capture this frame without the buttons, which aren't drawn yet.
+            self.copy_pending = false;
+            let slot = Arc::new(Mutex::new(None));
+            let (sink, ctx) = (Arc::clone(&slot), ui.ctx().clone());
+            ui.ctx().request_screenshot(move |image| {
+                if let Ok(mut sink) = sink.lock() {
+                    *sink = Some(image);
+                }
+                ctx.request_repaint();
+            });
+            self.screenshot = Some(slot);
+            return;
+        }
+        let shot = self
+            .screenshot
+            .as_ref()
+            .and_then(|slot| slot.lock().ok()?.take());
+        if let Some(image) = shot {
+            ui.ctx()
+                .copy_image(image.region(&bounds, Some(ui.ctx().pixels_per_point())));
+            self.screenshot = None;
         }
         for (i, (symbol, name)) in [
             ("+", "Zoom in"),
@@ -419,7 +431,7 @@ impl Graph {
                             let field = ui.add_sized(
                                 [entry.width() - 75., 44.],
                                 egui::TextEdit::singleline(equation)
-                                    .vertical_align(egui::Align::Center)
+                                    .align(egui::Align2::LEFT_CENTER)
                                     .hint_text(tr("Enter an expression"))
                                     .desired_width(entry.width() - 62.0)
                                     .char_limit(512),
@@ -468,7 +480,7 @@ impl Graph {
     }
 
     fn plot(&mut self, ui: &Ui, bounds: Rect, palette: Palette) {
-        let response = ui.interact(bounds, ui.id().with("plot"), Sense::click_and_drag());
+        let response = ui.interact(bounds, ui.scope_id().with("plot"), Sense::click_and_drag());
         let pointer = ui.input(|i| i.pointer.hover_pos());
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);

@@ -172,7 +172,7 @@ impl Conversion {
             );
             if !active
                 && ui
-                    .interact(r, ui.id().with(("amount", i)), egui::Sense::click())
+                    .interact(r, ui.scope_id().with(("amount", i)), egui::Sense::click())
                     .clicked()
                 && let Some(v) = &result
             {
@@ -331,7 +331,7 @@ impl Conversion {
             Align2::LEFT_CENTER,
         );
         if ui
-            .interact(update, ui.id().with("refresh"), egui::Sense::click())
+            .interact(update, ui.scope_id().with("refresh"), egui::Sense::click())
             .clicked()
         {
             self.currency.refresh(ui.ctx());

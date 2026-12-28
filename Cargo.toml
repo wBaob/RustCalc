@@ -2,7 +2,7 @@
 name = "rustcalc"
 version = "2.7.1"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.95"
 description = "A graphical calculator for Windows and a command-line expression calculator"
 license = "MIT"
 repository = "https://github.com/wBaob/RustCalc"
@@ -48,7 +48,7 @@ features = ["json", "native-tls"]
 optional = true
 
 [dependencies.eframe]
-version = "0.33.3"
+version = "0.38.1"
 optional = true
 default-features = false
 features = ["accesskit", "default_fonts", "glow"]
@@ -123,7 +123,7 @@ winresource = "0.1"
 # Windows is the supported desktop target. These backends let the GUI build and
 # its headless tests run on Linux, for example in CI.
 [target.'cfg(not(windows))'.dependencies.eframe]
-version = "0.33.3"
+version = "0.38.1"
 optional = true
 default-features = false
 features = ["x11", "wayland"]
