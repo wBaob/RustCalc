@@ -23,9 +23,9 @@ The app follows the Windows display language automatically. Russian selects Russ
 
 ## Precision
 
-Standard shows up to 16 significant digits and Scientific shows up to 32. Both store decimal values in memory and history. Graphing evaluates expressions with the scientific engine and uses floating-point coordinates for drawing. Converters use decimal coefficients and exchange rates. The source data limits their accuracy. The separate command-line evaluator uses the same decimal engine as Scientific.
+Standard shows up to 16 significant digits and Scientific shows up to 32. Both store decimal values in memory and history. Scientific and the CLI keep whole powers exact up to 4096 digits and accept results from 1e-9999 to 1e9999. Graphing evaluates expressions with the scientific engine and uses floating-point coordinates for drawing. Converters use decimal coefficients and exchange rates. The source data limits their accuracy. The separate command-line evaluator uses the same decimal engine as Scientific.
 
-The desktop app maps the Segoe fonts from Windows instead of copying them and keeps its glyph atlas small. Idle, it uses about 67 MiB of RAM and 51 MiB of private memory with a software OpenGL driver, 11 MiB less than 2.7.0.
+The desktop app maps the Segoe fonts from Windows instead of copying them and keeps its glyph atlas small. Idle, version 2.7.1 used about 67 MiB of RAM and 51 MiB of private memory with a software OpenGL driver, 11 MiB less than 2.7.0.
 
 Run `cargo bench` to time Standard and Scientific calculations without drawing or history updates. Memory, speed and response measurements of the app are in [docs/benchmarks.md](docs/benchmarks.md).
 
@@ -34,14 +34,14 @@ Run `cargo bench` to time Standard and Scientific calculations without drawing o
 | Shortcut | Mode | Example |
 | --- | --- | --- |
 | Alt+1 | Standard | `200 + 10 % =` gives `220`. Operations run left to right. |
-| Alt+2 | Scientific | Enter `sin(90)` in DEG mode and press Enter. |
-| Alt+3 | Graphing | Select **ƒₓ**, enter `y=x^2` or `x^2+y^2=4`. Return to the plot with the graph button. Scroll to zoom toward the pointer and drag to pan. **Key points** in the graph settings marks roots, minima, maxima, the y-intercept and intersections; point at a mark to see its coordinates. |
-| Alt+4 | Programmer | Select HEX, DEC, OCT or BIN. Change word size or toggle bits. Pasted numbers may start with `0x`, `0o` or `0b`; a number too large for the word size shows Overflow. Ctrl+M stores, Ctrl+R recalls and Ctrl+L clears memory, as does a right-click on the memory button. |
+| Alt+2 | Scientific | Type `sin(90)` in DEG mode and press Enter. Press = again to repeat the last operation. F3, F4 and F5 choose DEG, RAD and GRAD, F9 changes the sign, Ctrl+M, Ctrl+R, Ctrl+L, Ctrl+P and Ctrl+Q work memory (MS, MR, MC, M+, M−) and Ctrl+H opens history. |
+| Alt+3 | Graphing | Select **ƒₓ**, enter `y=x^2` or `x^2+y^2=4`. Return to the plot with the graph button. Scroll to zoom toward the pointer and drag to pan. **Key points** in the graph settings marks roots, minima, maxima, the y-intercept and intersections; point at a mark to see its coordinates. Arrows move the plot, + and − zoom and 0 or Home returns to the opening view. |
+| Alt+4 | Programmer | Select HEX, DEC, OCT or BIN. Change word size or toggle bits. Pasted numbers may start with `0x`, `0o` or `0b`; a number too large for the word size shows Overflow. Ctrl+M stores, Ctrl+R recalls and Ctrl+L clears memory, as does a right-click on the memory button. F5 to F8 choose HEX, DEC, OCT and BIN; F12, F2, F3 and F4 choose 64, 32, 16 and 8 bits. |
 | Alt+5 | Date calculation | Compare two dates or add and subtract years, months and days. |
 
-The default window measures 320 × 500 at 100% scale. Click either converter amount to change the direction. The menu also includes 13 converters. Currency downloads daily rates from [Frankfurter](https://frankfurter.dev/) and keeps a copy for offline use. Without a connection it uses that copy, then the Windows Calculator currency tables. It opens on US dollars and the currency of your Windows region. **Update rates** downloads them again. The conversion amount stays on your PC.
+The default window measures 320 × 500 at 100% scale. Click either converter amount to change the direction. The menu also includes 13 converters. Currency downloads daily rates from [Frankfurter](https://frankfurter.dev/) and keeps a copy for offline use. Without a connection it uses that copy, then the Windows Calculator currency tables. It opens on US dollars and the currency of your Windows region. The currency lists are sorted by name and have a search box that takes a country, currency or code. **Update rates** downloads them again. The conversion amount stays on your PC.
 
-In Standard, Enter evaluates, Esc resets, Delete clears the current entry, Backspace removes a digit and F9 changes the sign. Ctrl+C and Ctrl+V copy and paste numbers. MS stores a value, MR recalls it and MC clears memory. The history icon opens recent calculations. The pin button keeps the calculator above other windows. The theme, window size, Standard and Scientific history and memory, and graph expressions are kept in `%LOCALAPPDATA%\RustCalc\state.json` between runs.
+In Standard, Enter evaluates, Esc resets, Delete clears the current entry, Backspace removes a digit and F9 changes the sign, R takes 1/x, Q squares and @ takes the square root. Ctrl+C and Ctrl+V copy and paste numbers. MS stores a value, MR recalls it and MC clears memory. The history icon opens recent calculations. The pin button keeps the calculator above other windows. The theme, window size, open page, Standard and Scientific history and memory, graph expressions and settings, angle units and the Programmer base and word size are kept in `%LOCALAPPDATA%\RustCalc\state.json` between runs.
 
 ## Build and test
 
@@ -57,13 +57,13 @@ Cargo writes the desktop executable to `target/release/calculator-gui.exe`.
 
 To publish a release, set the version in `Cargo.toml` and give the `Unreleased` section of `CHANGELOG.md` that version. Once that is on `main`, open **Actions → Release → Run workflow** on GitHub and run it on `main`, or push a tag such as `v2.7.1`. The release workflow then builds, tests and publishes the executables and creates the tag if it doesn't exist yet. Don't create the release on the Releases page, because the workflow would then fail to publish it.
 
-The separate CLI evaluates expressions with precedence and parentheses and keeps decimal digits exact. Run `cargo run --quiet -- "(2 + 3) * 4"`, or run it without an expression to enter lines one by one.
+The separate CLI evaluates expressions with precedence and parentheses and keeps decimal digits exact. Run `cargo run --quiet -- "(2 + 3) * 4"`, or run it without an expression to enter lines one by one; `help` shows what a line can hold.
 
-- **Functions:** everything Scientific offers, such as `sqrt`, `sin`, `ln` and `fact` (which takes fractions through the gamma function), plus `gcd`, `lcm`, `nCr`, `nPr`, `round`, `min`, `max`, `atan2`, `hypot` and `rand()`. `min`, `max`, `gcd` and `lcm` take any number of arguments, and `5!` is a factorial.
+- **Functions:** everything Scientific offers, such as `sqrt`, `sin`, `ln` and `fact` (which takes fractions through the gamma function), plus `gcd`, `lcm`, `nCr`, `nPr`, `round`, `min`, `max`, `atan2`, `hypot` and `rand()`. `min`, `max`, `gcd` and `lcm` take any number of arguments, and `5!` is a factorial. Names work in any case, and `tg`, `ctg`, `lg`, `arcsin`, `arctg` and the like name the same functions.
 - **Input:** a comma is a decimal separator, so a semicolon separates function arguments, as in `root(8; 3)`. `%` means remainder. The multiplication sign can be left out, as in `2pi` or `3(1 + 2)`, and `π`, `√`, `²` and `³` work too.
 - **Other bases:** integers can be written as `0x1F`, `0o17` or `0b101`, and `hex(255)`, `oct(…)` or `bin(…)` writes a whole result in base 16, 8 or 2.
 - **Variables:** `a = 5` stores a value for later lines, and `ans` holds the last result.
-- **Units:** `convert 5 km mi` converts between any units of the converter pages, by name or short form, such as `convert 100 °F °C`.
+- **Units:** `convert 5 km mi` converts between any units of the converter pages, by name or short form, such as `convert 100 °F to °C`, `convert 5km m` or `convert 2 fl oz mL`. `units` lists them all.
 - **Output:** results with more than 32 integer digits or below 1e-8 are written with one exponent, such as `1.6069380442589902755419620923412e+60`.
 - **Options:** `--rad` or `--grad` change the angle unit from degrees, `--digits N` rounds to fewer digits, `--lang en` or `--lang ru` chooses the language (by default the system's), and `--version` prints the version.
 
@@ -81,6 +81,7 @@ RustCalc itself is released under the [MIT license](LICENSE).
 src/lib.rs          Calculation library shared by the app and the CLI
 src/expr.rs         Expression parser with exact decimal literals
 src/precise.rs      Scientific engine with 32 significant digits
+src/plot.rs         Fast graph evaluation with error bounds
 src/standard.rs     Standard keypad engine
 src/programmer.rs   Programmer keypad engine
 src/units.rs        Unit tables and conversion
