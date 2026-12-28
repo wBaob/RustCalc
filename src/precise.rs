@@ -15,6 +15,9 @@ static PI: LazyLock<BigInt> = LazyLock::new(|| {
         .unwrap()
 });
 
+/// Sines and cosines below 10^-TRIG_NOISE_DIGITS are taken as 0.
+const TRIG_NOISE_DIGITS: u32 = 50;
+
 fn trig(name: &str, x: D, angle: Angle) -> Option<D> {
     let s = &*SCALE;
     let pi = &*PI;
@@ -56,6 +59,17 @@ fn trig(name: &str, x: D, angle: Angle) -> Option<D> {
         let quadrant = (q + offset) % 4;
         let value = series(quadrant % 2 == 0);
         if quadrant >= 2 { -value } else { value }
+    };
+    // Arguments here are at least 1e-24, so a component this small is the
+    // rounding error of pi, as in sin(pi) in radians, and the value is 0.
+    let noise = BigInt::from(10).pow(64 - TRIG_NOISE_DIGITS);
+    let component = |offset: i32| {
+        let value = component(offset);
+        if value.magnitude() < noise.magnitude() {
+            BigInt::zero()
+        } else {
+            value
+        }
     };
     let value = match name {
         "sin" => component(0),
@@ -247,7 +261,7 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalErr
                     return Err(Undefined);
                 }
                 let e = inv(&parse(n, c));
-                if a < &D::zero() && n % D::from(2) == 1 {
+                if a < &D::zero() && (n % D::from(2)).abs() == 1 {
                     -parse(&a.abs(), c).pow(&e, p, r, c)
                 } else {
                     x.pow(&e, p, r, c)
@@ -659,6 +673,49 @@ pub fn evaluate(
     )
 }
 
+/// A sum whose value falls this many digits below its larger operand is
+/// treated as zero when an operand was rounded: the digits left are rounding
+/// error, as in `(1/3)*3 - 1`.
+const CANCELLATION_DIGITS: i64 = 50;
+/// A value with this many decimal places is treated as rounded when nothing
+/// else tells: pi and trigonometric results keep 64, quotients 100.
+const ROUNDED_SCALE: i64 = 64;
+
+/// Whether a value of unknown origin looks rounded.
+pub(crate) fn is_rounded(value: &D) -> bool {
+    value.fractional_digit_count() >= ROUNDED_SCALE
+}
+
+/// Whether `a + b` or `a - b`, giving `sum`, lost every digit that rounded
+/// operands carried.
+pub(crate) fn cancels(a: &D, b: &D, sum: &D) -> bool {
+    use crate::format::magnitude;
+    !(a.is_zero() || b.is_zero() || sum.is_zero())
+        && magnitude(sum) < magnitude(a).max(magnitude(b)) - CANCELLATION_DIGITS
+}
+
+/// Pops a value and whether it was rounded.
+fn pop(stack: &mut Vec<D>, rounded: &mut u128) -> Result<(D, bool), EvalError> {
+    let value = stack.pop().ok_or(EvalError::Undefined)?;
+    let i = stack.len();
+    let bit = if i < 128 { 1u128 << i } else { 0 };
+    let was_rounded = *rounded & bit != 0;
+    *rounded &= !bit;
+    Ok((value, was_rounded))
+}
+
+/// Whether a function keeps exact arguments exact.
+fn exact_function(f: &str, arguments: &[D], value: &D) -> bool {
+    match f {
+        "abs" | "floor" | "ceil" | "frac" | "trunc" | "round" | "min" | "max" | "gcd" | "lcm"
+        | "nCr" | "nPr" | "rand" => true,
+        "fact" => arguments[0].is_integer(),
+        // Exact roots are short; others keep 100 digits.
+        "sqrt" | "cbrt" | "hypot" => !is_rounded(value),
+        _ => false,
+    }
+}
+
 /// Evaluates a parsed expression, reading names through `variable` before
 /// the constants `pi` and `e`.
 pub fn evaluate_with(
@@ -669,33 +726,57 @@ pub fn evaluate_with(
 ) -> Result<D, EvalError> {
     use EvalError::{DivisionByZero, Undefined};
     stack.clear();
+    // Bit i is set when stack[i] was rounded, as 1/3 and pi are. Deeper
+    // entries count as exact, which only keeps their digits.
+    let mut rounded: u128 = 0;
+    let mut values = Vec::new();
     for token in expr.tokens() {
-        let value = match token {
-            Token::Number(n) => n.clone(),
+        let (value, inexact) = match token {
+            Token::Number(n) => (n.clone(), false),
             Token::Var(name) => match variable(name) {
-                Some(value) => value,
+                Some(value) => {
+                    let inexact = is_rounded(&value);
+                    (value, inexact)
+                }
                 None => match name.as_str() {
-                    "pi" => PI_DECIMAL.clone(),
-                    "e" => E.clone(),
+                    "pi" => (PI_DECIMAL.clone(), true),
+                    "e" => (E.clone(), true),
                     _ => return Err(EvalError::UnknownVariable(name.clone())),
                 },
             },
-            Token::Negate => -stack.pop().ok_or(Undefined)?,
+            Token::Negate => {
+                let (value, inexact) = pop(stack, &mut rounded)?;
+                (-value, inexact)
+            }
             Token::Binary(op) => {
-                let b = stack.pop().ok_or(Undefined)?;
-                let a = stack.pop().ok_or(Undefined)?;
+                let (b, b_inexact) = pop(stack, &mut rounded)?;
+                let (a, a_inexact) = pop(stack, &mut rounded)?;
+                let inexact = a_inexact || b_inexact;
                 match op {
-                    Op::Add => a + b,
-                    Op::Sub => a - b,
-                    Op::Mul => a * b,
+                    Op::Add | Op::Sub => {
+                        let value = if *op == Op::Add { &a + &b } else { &a - &b };
+                        if inexact && cancels(&a, &b, &value) {
+                            (D::zero(), false)
+                        } else {
+                            (value, inexact)
+                        }
+                    }
+                    Op::Mul => (a * b, inexact),
                     Op::Div | Op::Rem if b.is_zero() => return Err(DivisionByZero),
-                    Op::Div => a / b,
-                    Op::Rem => a % b,
+                    Op::Div => {
+                        // Exact quotients are short; others keep 100 digits.
+                        let value = a / b;
+                        let inexact = inexact || is_rounded(&value);
+                        (value, inexact)
+                    }
+                    Op::Rem => (a % b, inexact),
                     // 0^-n divides by zero, as Windows Calculator reports.
                     Op::Pow if a.is_zero() && b < D::zero() => return Err(DivisionByZero),
                     Op::Pow => match b.to_i32().filter(|n| b == *n && (-1024..=1024).contains(n)) {
-                        Some(n) if !(a.is_zero() && n <= 0) => a.powi(i64::from(n)),
-                        _ => extended("pow", &a, Some(&b), angle)?,
+                        Some(n) if !(a.is_zero() && n <= 0) => {
+                            (a.powi(i64::from(n)), inexact || n < 0)
+                        }
+                        _ => (extended("pow", &a, Some(&b), angle)?, true),
                     },
                 }
             }
@@ -710,22 +791,30 @@ pub fn evaluate_with(
                         None => EvalError::UnknownFunction(f.clone(), *arguments),
                     });
                 }
-                match arguments {
-                    0 => random_unit(),
-                    1 => {
-                        let a = stack.pop().ok_or(Undefined)?;
-                        unary(f, a, angle)?
-                    }
-                    _ => {
-                        let b = stack.pop().ok_or(Undefined)?;
-                        let a = stack.pop().ok_or(Undefined)?;
-                        binary(f, a, b, angle)?
-                    }
+                values.clear();
+                let mut inexact = false;
+                for _ in 0..*arguments {
+                    let (value, rounded) = pop(stack, &mut rounded)?;
+                    inexact |= rounded;
+                    values.push(value);
                 }
+                values.reverse();
+                let value = match values.as_slice() {
+                    [] => random_unit(),
+                    [a] => unary(f, a.clone(), angle)?,
+                    [a, b] => binary(f, a.clone(), b.clone(), angle)?,
+                    _ => return Err(Undefined),
+                };
+                let inexact = inexact || !exact_function(f, &values, &value);
+                (value, inexact)
             }
         };
         if value.fractional_digit_count().unsigned_abs() > 2048 || value.digits() > 4096 {
             return Err(EvalError::OutOfRange);
+        }
+        let i = stack.len();
+        if inexact && i < 128 {
+            rounded |= 1 << i;
         }
         stack.push(value);
     }
@@ -1009,6 +1098,56 @@ mod tests {
         assert_eq!(
             compute("2+", Angle::Degrees),
             Err(EvalError::InvalidExpression)
+        );
+    }
+
+    #[test]
+    fn shows_zero_when_rounding_error_is_all_that_is_left() {
+        for (input, angle, expected) in [
+            ("(1/3)*3-1", Angle::Degrees, "0"),
+            ("sqrt(2)^2-2", Angle::Degrees, "0"),
+            ("1-1/7*7", Angle::Degrees, "0"),
+            ("sin(pi)", Angle::Radians, "0"),
+            ("tan(pi)", Angle::Radians, "0"),
+            ("sin(2pi)", Angle::Radians, "0"),
+            ("cos(3pi/2)", Angle::Radians, "0"),
+            ("sin(pi)+1", Angle::Radians, "1"),
+            // Exact operands keep every digit, however many cancel.
+            ("2^200+1-2^200", Angle::Degrees, "1"),
+            ("1e-60+1-1", Angle::Degrees, "1e-60"),
+            ("0.1+0.2-0.3", Angle::Degrees, "0"),
+            // A real difference from a rounded operand stays.
+            (
+                "pi-3.14159265358979323846264338327950288",
+                Angle::Degrees,
+                "4.1971693993751058209749445923e-36",
+            ),
+            ("sin(1e-20)", Angle::Radians, "1e-20"),
+        ] {
+            assert_eq!(
+                display(&compute(input, angle).unwrap()),
+                expected,
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn takes_odd_roots_of_negative_numbers() {
+        for (input, expected) in [
+            ("root(-8; 3)", "-2"),
+            ("root(-8; -3)", "-0.5"),
+            ("root(-32; 5)", "-2"),
+        ] {
+            assert_eq!(
+                display(&compute(input, Angle::Degrees).unwrap()),
+                expected,
+                "{input}"
+            );
+        }
+        assert_eq!(
+            compute("root(-8; 2)", Angle::Degrees),
+            Err(EvalError::Undefined)
         );
     }
 }

@@ -28,8 +28,23 @@ impl Operator {
     /// Applies the operator, or says why the result has no value.
     pub fn apply(self, left: D, right: D) -> Result<D, CalcError> {
         let value = match self {
-            Self::Add => left + right,
-            Self::Subtract => left - right,
+            Self::Add | Self::Subtract => {
+                let sum = if self == Self::Add {
+                    &left + &right
+                } else {
+                    &left - &right
+                };
+                // Quotients and roots keep 100 digits. When a sum cancels
+                // all of them, as 1 ÷ 3 × 3 − 1 does, show 0 rather than the
+                // rounding error.
+                let rounded =
+                    crate::precise::is_rounded(&left) || crate::precise::is_rounded(&right);
+                if rounded && crate::precise::cancels(&left, &right, &sum) {
+                    D::zero()
+                } else {
+                    sum
+                }
+            }
             Self::Multiply => left * right,
             Self::Divide if right.is_zero() => {
                 return Err(if left.is_zero() {
@@ -562,5 +577,23 @@ mod tests {
             calculator.press(action);
         }
         assert_eq!(calculator.display(), "-2.3");
+    }
+
+    #[test]
+    fn rounding_error_cancels_to_zero() {
+        let mut c = Calculator::default();
+        for key in [
+            Digit('1'),
+            Binary(Divide),
+            Digit('3'),
+            Binary(Multiply),
+            Digit('3'),
+            Binary(Subtract),
+            Digit('1'),
+            Equals,
+        ] {
+            c.press(key);
+        }
+        assert_eq!(c.display(), "0");
     }
 }
