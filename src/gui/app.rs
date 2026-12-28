@@ -336,16 +336,26 @@ impl App {
         }
 
         if !self.pinned {
+            // A long title, such as the Russian one of Graphing, shrinks to
+            // leave room for the page's buttons on its right.
+            let buttons = if self.page == Page::Graphing { 82.0 } else { 0.0 };
+            let room = right - left - 54.0 - buttons;
+            let title = tr(self.page.title()).to_owned();
+            let width = ui
+                .painter()
+                .layout_no_wrap(title, semibold(19.5), palette.ink)
+                .size()
+                .x;
+            let size = if buttons > 0.0 && width > room {
+                19.5 * room / width
+            } else {
+                19.5
+            };
             label(
                 ui,
-                rect(
-                    left + 47.0,
-                    top + 2.0,
-                    (right - left - 54.0).max(200.0),
-                    40.0,
-                ),
+                rect(left + 47.0, top + 2.0, room.max(200.0), 40.0),
                 self.page.title(),
-                semibold(19.5),
+                semibold(size),
                 palette.ink,
                 Align2::LEFT_CENTER,
             );
