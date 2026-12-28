@@ -540,23 +540,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
-name = "calculator"
-version = "2.7.1"
-dependencies = [
- "astro-float-num",
- "bigdecimal",
- "criterion",
- "eframe",
- "image",
- "jiff",
- "raw-window-handle",
- "serde",
- "serde_json",
- "ureq",
- "winresource",
-]
-
-[[package]]
 name = "calloop"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2723,6 +2706,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
 dependencies = [
  "semver",
+]
+
+[[package]]
+name = "rustcalc"
+version = "2.7.1"
+dependencies = [
+ "astro-float-num",
+ "bigdecimal",
+ "criterion",
+ "eframe",
+ "image",
+ "jiff",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "ureq",
+ "winresource",
 ]
 
 [[package]]

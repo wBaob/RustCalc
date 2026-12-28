@@ -63,30 +63,7 @@ impl Conversion {
         }
         let bounds = ui.max_rect();
         let focus = ui.memory(|m| m.focused().is_some());
-        for event in ui.input(|i| i.events.clone()) {
-            match event {
-                egui::Event::Text(text) if text.len() == 1 => self.edit(&text),
-                egui::Event::Key {
-                    key: Key::Backspace,
-                    pressed: true,
-                    ..
-                } => self.edit("Backspace"),
-                egui::Event::Key {
-                    key: Key::Delete | Key::Escape,
-                    pressed: true,
-                    ..
-                } => self.edit("CE"),
-                egui::Event::Paste(text)
-                    if text.trim().replace(',', ".").parse::<D>().is_ok_and(|v| {
-                        v.fractional_digit_count().unsigned_abs() < 512 && v.digits() < 512
-                    }) =>
-                {
-                    self.input = text.trim().replace(',', ".");
-                }
-                egui::Event::Copy if !focus => ui.ctx().copy_text(crate::decimal(&self.input)),
-                _ => {}
-            }
-        }
+        self.keyboard(ui, focus);
 
         let left = bounds.left() + 12.;
         let top = bounds.top();
@@ -241,64 +218,7 @@ impl Conversion {
             }
         }
         if kind == Converter::Currency {
-            let message = if self.currency.loading.is_some() {
-                "Updating rates…".to_owned()
-            } else if self.currency.error {
-                "Couldn't update rates".to_owned()
-            } else {
-                self.currency
-                    .rate_date(self.source, self.target)
-                    .map(|date| {
-                        if self.currency.rows[a].label.is_empty() {
-                            format!("{} {date}", tr("Rates as of"))
-                        } else {
-                            format!("{} {date}", tr("Updated"))
-                        }
-                    })
-                    .unwrap_or_default()
-            };
-            if let Some(rate) = self.currency.convert(&D::from(1), a, b) {
-                let rate = format!(
-                    "1 {} = {} {}",
-                    self.currency.rows[a].quote,
-                    crate::decimal(&format::fixed(
-                        &rate,
-                        4 + (-format::magnitude(&rate)).max(0) as usize
-                    )),
-                    self.currency.rows[b].quote
-                );
-                label(
-                    ui,
-                    rect(left, top + 171., 280., 17.),
-                    &rate,
-                    font(12.),
-                    palette.secondary,
-                    Align2::LEFT_CENTER,
-                );
-            }
-            label(
-                ui,
-                rect(left, top + 187., 280., 17.),
-                &message,
-                font(12.),
-                palette.secondary,
-                Align2::LEFT_CENTER,
-            );
-            let update = rect(left, top + 205., 190., 21.);
-            label(
-                ui,
-                update,
-                tr("Update rates"),
-                font(14.),
-                palette.accent,
-                Align2::LEFT_CENTER,
-            );
-            if ui
-                .interact(update, ui.id().with("refresh"), egui::Sense::click())
-                .clicked()
-            {
-                self.currency.refresh(ui.ctx());
-            }
+            self.show_rates(ui, a, b, left, top, palette);
         }
 
         let keypad_bounds = Rect::from_min_max(
@@ -344,6 +264,104 @@ impl Conversion {
                 {
                     self.edit(if name == "Backspace" { name } else { text });
                 }
+            }
+        }
+    }
+
+    /// The exchange rate, its date and the Update rates link.
+    fn show_rates(
+        &mut self,
+        ui: &mut Ui,
+        a: usize,
+        b: usize,
+        left: f32,
+        top: f32,
+        palette: Palette,
+    ) {
+        let message = if self.currency.loading.is_some() {
+            "Updating rates…".to_owned()
+        } else if self.currency.error {
+            "Couldn't update rates".to_owned()
+        } else {
+            self.currency
+                .rate_date(self.source, self.target)
+                .map(|date| {
+                    if self.currency.rows[a].label.is_empty() {
+                        format!("{} {date}", tr("Rates as of"))
+                    } else {
+                        format!("{} {date}", tr("Updated"))
+                    }
+                })
+                .unwrap_or_default()
+        };
+        if let Some(rate) = self.currency.convert(&D::from(1), a, b) {
+            let rate = format!(
+                "1 {} = {} {}",
+                self.currency.rows[a].quote,
+                crate::decimal(&format::fixed(
+                    &rate,
+                    4 + (-format::magnitude(&rate)).max(0) as usize
+                )),
+                self.currency.rows[b].quote
+            );
+            label(
+                ui,
+                rect(left, top + 171., 280., 17.),
+                &rate,
+                font(12.),
+                palette.secondary,
+                Align2::LEFT_CENTER,
+            );
+        }
+        label(
+            ui,
+            rect(left, top + 187., 280., 17.),
+            &message,
+            font(12.),
+            palette.secondary,
+            Align2::LEFT_CENTER,
+        );
+        let update = rect(left, top + 205., 190., 21.);
+        label(
+            ui,
+            update,
+            tr("Update rates"),
+            font(14.),
+            palette.accent,
+            Align2::LEFT_CENTER,
+        );
+        if ui
+            .interact(update, ui.id().with("refresh"), egui::Sense::click())
+            .clicked()
+        {
+            self.currency.refresh(ui.ctx());
+        }
+    }
+
+    /// Typed digits, paste and copy.
+    fn keyboard(&mut self, ui: &Ui, focus: bool) {
+        for event in ui.input(|i| i.events.clone()) {
+            match event {
+                egui::Event::Text(text) if text.len() == 1 => self.edit(&text),
+                egui::Event::Key {
+                    key: Key::Backspace,
+                    pressed: true,
+                    ..
+                } => self.edit("Backspace"),
+                egui::Event::Key {
+                    key: Key::Delete | Key::Escape,
+                    pressed: true,
+                    ..
+                } => self.edit("CE"),
+                egui::Event::Paste(text)
+                    if text.trim().replace(',', ".").parse::<D>().is_ok_and(|v| {
+                        v.fractional_digit_count().unsigned_abs() < 512 && v.digits() < 512
+                    }) =>
+                {
+                    self.input = text.trim().replace(',', ".");
+                }
+                egui::Event::Copy if !focus => ui.ctx().copy_text(crate::decimal(&self.input)),
+                _ => {}
             }
         }
     }

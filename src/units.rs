@@ -379,7 +379,7 @@ const PRESSURE: &[Unit] = &[
     Unit::new("Atmospheres", "1.0", "0.0"),
     Unit::new("Bars", "100000/101325", "0.0"),
     Unit::new("Kilopascals", "1000/101325", "0.0"),
-    Unit::new("Millimeters of mercury ", "133.322387415/101325", "0.0"),
+    Unit::new("Millimeters of mercury", "133.322387415/101325", "0.0"),
     Unit::new("Pascals", "1/101325", "0.0"),
     Unit::new("Pounds per square inch", "4.4482216152605/65.370837", "0.0"),
 ];
@@ -523,7 +523,7 @@ fn abbreviations(name: &'static str) -> (&'static str, &'static str) {
         "Atmospheres" => ("atm", "атм"),
         "Bars" => ("ba", "бар"),
         "Kilopascals" => ("kPa", "кПа"),
-        "Millimeters of mercury " => ("mmHg", "мм рт. ст."),
+        "Millimeters of mercury" => ("mmHg", "мм рт. ст."),
         "Pascals" => ("Pa", "Па"),
         "Pounds per square inch" => ("psi", "фунт-сила на кв. дюйм"),
         "Degrees" => ("deg", "град."),
@@ -671,7 +671,7 @@ mod tests {
             (Category::Pressure, "Bars", "1", "Kilopascals", "100"),
             (
                 Category::Pressure,
-                "Millimeters of mercury ",
+                "Millimeters of mercury",
                 "1",
                 "Pascals",
                 "133.322387415",
@@ -775,7 +775,7 @@ mod tests {
         assert_eq!(names("мл"), [(Category::Volume, "Milliliters")]);
         assert_eq!(
             names("mmHg"),
-            [(Category::Pressure, "Millimeters of mercury ")]
+            [(Category::Pressure, "Millimeters of mercury")]
         );
         assert!(names("parsec").is_empty());
     }

@@ -223,7 +223,7 @@ pub fn tr(text: &str) -> &str {
         "Milligrams" => "миллиграмм",
         "Milliliters" => "миллилитров",
         "Millimeters" => "миллиметров",
-        "Millimeters of mercury " => "Миллиметры ртутного столба ",
+        "Millimeters of mercury" => "Миллиметры ртутного столба",
         "Milliseconds" => "миллисекунд",
         "Minutes" => "минут",
         "Months" => "Месяцы",

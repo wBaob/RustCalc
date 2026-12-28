@@ -187,6 +187,12 @@ impl Programmer {
             egui::Stroke::new(1_f32, palette.border),
         );
         let keypad = Rect::from_min_max(Pos2::new(x, y + 219.0), bounds.max - Vec2::new(0.0, 4.0));
+        self.show_keypad(ui, bounds, keypad, palette);
+    }
+
+    /// The bit grid, or the keypad of operators and digits.
+    fn show_keypad(&mut self, ui: &mut Ui, bounds: Rect, keypad: Rect, palette: Palette) {
+        let (x, y) = (bounds.left(), bounds.top());
         if self.bits {
             let pad =
                 Rect::from_min_max(Pos2::new(x + 2., y + 178.), bounds.max - Vec2::new(2., 4.));
