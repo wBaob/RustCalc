@@ -142,6 +142,9 @@ impl Failure {
                     "'{name}' takes {expected} arguments separated by semicolons, as in {name}(8; 3)"
                 )
             }
+            Self::Eval(EvalError::UnknownVariable(name)) if precise::is_function(name) => {
+                format!("'{name}' is a function: put its argument in brackets, as in {name}(2)")
+            }
             Self::Eval(error) => error.to_string(),
             Self::ReservedName(name) => format!("'{name}' is reserved and cannot be assigned"),
             Self::ConvertUsage => {
@@ -175,6 +178,11 @@ impl Failure {
             },
             Self::Eval(error) => match error {
                 EvalError::DivisionByZero => "Деление на ноль.".into(),
+                EvalError::UnknownVariable(name) if precise::is_function(name) => {
+                    format!(
+                        "«{name}» — это функция: возьмите аргумент в скобки, например {name}(2)."
+                    )
+                }
                 EvalError::UnknownVariable(name) => format!("Неизвестное имя «{name}»."),
                 EvalError::UnknownFunction(name, _) => format!("Неизвестная функция «{name}»."),
                 EvalError::WrongArgumentCount { name, expected, .. } => match expected {
@@ -758,6 +766,10 @@ mod tests {
         }
         assert_eq!(calculate("1/0"), Err("Деление на ноль.".into()));
         assert_eq!(calculate("q"), Err("Неизвестное имя «q».".into()));
+        assert_eq!(
+            calculate("sin 30"),
+            Err("«sin» — это функция: возьмите аргумент в скобки, например sin(2).".into())
+        );
         assert_eq!(
             calculate("nope(2)"),
             Err("Неизвестная функция «nope».".into())
