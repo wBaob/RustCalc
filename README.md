@@ -8,7 +8,7 @@ A calculator for Windows written in Rust, modeled on Windows Calculator, with a 
 
 ## Download
 
-[Download the Windows x64 calculator](https://github.com/wBaob/RustCalc/releases/latest/download/calculator-windows-x64.exe) and run the EXE. No installation is required. Each [release](https://github.com/wBaob/RustCalc/releases/latest) also has the command-line calculator, a ZIP with both programs, SHA-256 checksums and ready Scoop and winget manifests.
+[Download the Windows x64 calculator](https://github.com/wBaob/RustCalc/releases/latest/download/calculator-windows-x64.exe) and run the EXE. No installation is required. Each [release](https://github.com/wBaob/RustCalc/releases/latest) also has the command-line calculator, a ZIP with both programs, SHA-256 checksums and ready Scoop and winget manifests. [docs/publishing.md](docs/publishing.md) explains how to turn on code signing and publishing to winget and Scoop.
 
 ## Language
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Writes a Scoop manifest and winget manifests for one release into a folder.
 # Usage: packaging/manifests.sh VERSION ZIP_SHA256 OUTPUT_DIR
-# The release workflow attaches the results to the GitHub release; nothing
-# is submitted to Scoop or winget automatically.
+# The release workflow attaches the results to the GitHub release, and once
+# their tokens are set up it submits them, as docs/publishing.md describes.
 set -euo pipefail
 version="$1"
 hash="$2"
