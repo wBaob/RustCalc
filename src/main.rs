@@ -382,7 +382,7 @@ impl Session {
                     .find(|(other, _)| *other == category)
                     .map(|&(_, target)| (source, target))
             })
-            .ok_or_else(|| Failure::IncompatibleUnits(from, to))?;
+            .ok_or(Failure::IncompatibleUnits(from, to))?;
         let value = self.evaluate(&amount, angle)?;
         Ok(source.convert(&value, target))
     }

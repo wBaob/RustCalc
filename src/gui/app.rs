@@ -217,8 +217,10 @@ impl App {
                         self.toggle_pin(ctx);
                         return;
                     }
+                    // Enter on a button that has focus presses that button.
+                    let focused = ctx.memory(|m| m.focused().is_some());
                     let action = match (key, modifiers) {
-                        (Key::Enter, Modifiers::NONE) => Some(Action::Equals),
+                        (Key::Enter, Modifiers::NONE) if !focused => Some(Action::Equals),
                         (Key::Backspace, Modifiers::NONE) => Some(Action::Backspace),
                         (Key::Delete, Modifiers::NONE) => Some(Action::ClearEntry),
                         (Key::F9, Modifiers::NONE) => Some(Action::Negate),
@@ -245,7 +247,7 @@ impl App {
                     None
                 }
                 Event::Paste(text) => {
-                    self.standard.paste_number(&text);
+                    self.standard.paste_number(&text, russian());
                     None
                 }
                 _ => None,
@@ -1154,6 +1156,8 @@ pub(crate) fn text_key(text: &str) -> Option<Action> {
         "%" => Percent,
         "=" => Equals,
         "@" => Root,
+        "r" | "R" => Inverse,
+        "q" | "Q" => Square,
         _ => return None,
     })
 }

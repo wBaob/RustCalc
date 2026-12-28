@@ -1,5 +1,5 @@
 use crate::grid_cell;
-use crate::locale::tr;
+use crate::locale::{russian, tr};
 use crate::{Palette, Tone, caption, control, font, glyph, label, rect, semibold};
 use bigdecimal::BigDecimal as D;
 use eframe::egui::{self, Align2, Key, Pos2, Rect, Ui, Vec2};
@@ -64,9 +64,7 @@ impl Scientific {
             );
         }
         let display = match &self.result {
-            Some(Ok(v)) if self.fixed => {
-                crate::decimal(&v.with_prec(32).normalized().to_scientific_notation())
-            }
+            Some(Ok(v)) if self.fixed => crate::decimal(&rustcalc::format::exponent(v)),
             Some(Ok(v)) => crate::decimal(&rustcalc::format::scientific(v)),
             Some(Err(e)) => tr(e).into(),
             None if self.expression.is_empty() => "0".into(),
@@ -92,10 +90,13 @@ impl Scientific {
             ) {
                 match i {
                     0 => self.angle = self.angle.next(),
-                    1 => self.fixed = !self.fixed,
-                    _ => self.toggle_panel(false),
+                    _ => self.fixed = !self.fixed,
                 }
             }
+        }
+        if self.fixed {
+            ui.painter()
+                .rect_filled(rect(left + 70., top + 90., 16., 3.), 2., palette.accent);
         }
 
         let memory_width = width / 6.0;
@@ -322,45 +323,120 @@ impl Scientific {
         });
     }
 
-    /// Typed keys, paste and copy.
+    /// Typed keys, shortcuts, paste and copy.
     fn keyboard(&mut self, ui: &Ui) {
+        // Enter on a button that has focus presses that button.
+        let focused = ui.memory(|m| m.focused().is_some());
         for event in ui.input(|i| i.events.clone()) {
             match event {
-                egui::Event::Text(t) if !ui.input(|i| i.modifiers.alt) => match t.as_str() {
-                    "-" => self.command("−"),
-                    "*" => self.command("×"),
-                    "/" => self.command("÷"),
-                    "=" => self.calculate(),
-                    _ => self.command(&t),
-                },
+                egui::Event::Text(t) if !ui.input(|i| i.modifiers.alt) => self.typed(&t),
                 egui::Event::Key {
-                    key, pressed: true, ..
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
                 } => match key {
-                    Key::Enter => self.calculate(),
+                    Key::Enter if !focused => self.calculate(),
                     Key::Escape => self.command("C"),
                     Key::Delete => self.command("CE"),
                     Key::Backspace => self.command("⌫"),
+                    Key::F3 => self.angle = Angle::Degrees,
+                    Key::F4 => self.angle = Angle::Radians,
+                    Key::F5 => self.angle = Angle::Gradians,
+                    Key::F9 => self.command("±"),
+                    Key::M if modifiers.command => self.command("MS"),
+                    Key::R if modifiers.command => self.command("MR"),
+                    Key::L if modifiers.command => self.command("MC"),
+                    Key::P if modifiers.command => self.command("M+"),
+                    Key::Q if modifiers.command => self.command("M−"),
+                    Key::H if modifiers.command => self.toggle_panel(false),
                     _ => {}
                 },
-                egui::Event::Paste(t) => {
-                    self.expression = t.chars().take(512).collect();
-                    self.result = None;
-                }
-                egui::Event::Copy => ui.ctx().copy_text(
-                    self.current_value()
+                egui::Event::Paste(t) => self.paste(&t),
+                egui::Event::Copy => ui.ctx().copy_text(crate::decimal(
+                    &self
+                        .current_value()
                         .as_ref()
                         .map(rustcalc::format::scientific)
                         .unwrap_or_else(|| self.expression.clone()),
-                ),
+                )),
                 _ => {}
             }
         }
+    }
+
+    /// One typed character, or a word from an input method.
+    fn typed(&mut self, text: &str) {
+        match text {
+            "-" => self.command("−"),
+            "*" => self.command("×"),
+            "/" => self.command("÷"),
+            "=" => self.calculate(),
+            "^" => self.command("xʸ"),
+            "%" => self.command("mod"),
+            "!" => self.command("n!"),
+            "²" => self.command("x²"),
+            "³" => self.command("x³"),
+            " " => {}
+            // Letters spell names such as sin or pi, so they go in as typed
+            // instead of acting as the constant keys.
+            _ if text.chars().all(|c| c.is_ascii_alphabetic()) => {
+                if self.result.take().is_some() {
+                    self.expression.clear();
+                }
+                self.push(text);
+            }
+            _ => self.command(text),
+        }
+    }
+
+    /// A pasted number replaces or extends the expression in plain digits;
+    /// other text is taken as it is.
+    fn paste(&mut self, text: &str) {
+        let number = rustcalc::format::pasted_number(text, russian());
+        let text = match &number {
+            Some(value) => literal(value),
+            None => text.trim().to_owned(),
+        };
+        // After an operator or bracket the pasted text continues the
+        // expression; otherwise it replaces it.
+        let extends = self.result.is_none()
+            && self
+                .expression
+                .ends_with(['+', '-', '*', '/', '^', '%', '(', ';']);
+        if !extends {
+            self.expression.clear();
+        }
+        self.result = None;
+        if extends && text.starts_with('-') {
+            self.push(&format!("({text})"));
+        } else {
+            self.push(&text);
+        }
+    }
+
+    /// Appends as much of `text` as the display keeps.
+    fn push(&mut self, text: &str) {
+        let room = MAX_TYPED.saturating_sub(self.expression.len());
+        if text.len() <= room {
+            self.expression.push_str(text);
+        }
+    }
+
+    /// The letters that end the expression, such as `pi` or `sin`.
+    fn last_name(&self) -> &str {
+        let start = self
+            .expression
+            .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            .len();
+        &self.expression[start..]
     }
 
     fn command(&mut self, text: &str) {
         match text {
             "=" => self.calculate(),
             "CE" => {
+                self.evaluated = false;
                 self.result = None;
                 let end = self
                     .expression
@@ -381,11 +457,11 @@ impl Scientific {
             }
             "2nd" => self.secondary = !self.secondary,
             "π" | "e" => {
-                let literal = if text == "π" { "pi" } else { "e" };
-                self.term(literal);
-                if self.expression == literal {
+                let constant = if text == "π" { "pi" } else { "e" };
+                self.term(constant);
+                if self.expression == constant {
                     self.evaluated = false;
-                    self.result = Some(self.evaluate_input(literal));
+                    self.result = Some(self.evaluate_input(constant));
                 }
             }
 
@@ -401,7 +477,7 @@ impl Scientific {
             "2ˣ" => self.wrap("2^(", ")"),
             "eˣ" => self.unary("exp"),
             "log" | "ln" => self.unary(text),
-            "exp" | "EE" => self.op("e"),
+            "exp" | "EE" => self.exponent(),
             "ʸ√x" => self.prefix_binary("root"),
             "logᵧ" => self.prefix_binary("logbase"),
             "xʸ" => self.op("^"),
@@ -432,37 +508,63 @@ impl Scientific {
                     }
                 }
             }
-            _ => {
-                if self.result.take().is_some() {
-                    self.expression.clear();
-                }
-                if matches!(text, "." | ",") {
-                    let token = self
-                        .expression
-                        .rsplit(['+', '-', '*', '/', '^', '(', ';', '%'])
-                        .next()
-                        .unwrap_or("");
-                    if token.contains(['.', ',']) {
-                        return;
-                    }
-                    if token.is_empty() {
-                        self.expression.push('0');
-                    }
-                }
-                if text.len() == 1
-                    && text.as_bytes()[0].is_ascii_digit()
-                    && (self.expression == "0"
-                        || ["+0", "-0", "*0", "/0", "(0"]
-                            .iter()
-                            .any(|p| self.expression.ends_with(p)))
-                {
-                    self.expression.pop();
-                }
-                if self.expression.len() < 512 {
-                    self.expression
-                        .push_str(if text == "." { tr(".") } else { text });
-                }
+            _ => self.enter(text),
+        }
+    }
+
+    /// A digit, a decimal separator or another character.
+    fn enter(&mut self, text: &str) {
+        if self.result.take().is_some() {
+            self.expression.clear();
+        }
+        // The comma separates arguments in English and decimals in Russian.
+        let decimal = text == "." || (text == "," && russian());
+        if decimal {
+            let separators: &[char] = if russian() {
+                &['+', '-', '*', '/', '^', '(', ';', '%']
+            } else {
+                &['+', '-', '*', '/', '^', '(', ';', '%', ',']
+            };
+            let token = self.expression.rsplit(separators).next().unwrap_or("");
+            if token.contains('.') || (russian() && token.contains(',')) {
+                return;
             }
+            if token.is_empty() {
+                self.push("0");
+            }
+        }
+        if text.len() == 1 && text.as_bytes()[0].is_ascii_digit() {
+            if matches!(self.last_name(), "pi" | "e") {
+                self.push("*");
+            }
+            let zero = ["+0", "-0", "*0", "/0", "(0", ";0"]
+                .iter()
+                .any(|p| self.expression.ends_with(p))
+                || (!russian() && self.expression.ends_with(",0"));
+            if self.expression == "0" || zero {
+                self.expression.pop();
+            }
+        }
+        self.push(if text == "." { tr(".") } else { text });
+    }
+
+    /// The EE key: a power of ten after the number.
+    fn exponent(&mut self) {
+        if let Some(Ok(value)) = self.result.take() {
+            self.expression = literal(&value);
+        }
+        self.evaluated = false;
+        let operand = &self.expression[last_operand(&self.expression)..];
+        let number = self
+            .last_name()
+            .starts_with(|c: char| c.is_ascii_digit())
+            && !operand.contains(['e', 'E']);
+        if self.expression.is_empty() {
+            self.push("0e");
+        } else if number || self.expression.ends_with(['.', ',']) {
+            self.push("e");
+        } else {
+            self.push("*10^");
         }
     }
 
@@ -474,7 +576,8 @@ impl Scientific {
     }
 
     fn load(&mut self, value: D) {
-        self.expression = value.normalized().to_plain_string();
+        self.expression = literal(&value);
+        self.evaluated = false;
         self.result = Some(Ok(value));
     }
 
@@ -482,23 +585,41 @@ impl Scientific {
         if self.result.take().is_some() {
             self.expression.clear();
         }
-        if self
-            .expression
-            .ends_with(|ch: char| ch.is_ascii_alphanumeric() || ch == ')')
+        // A bracket after a function name opens its arguments.
+        let name = self
+            .last_name()
+            .trim_start_matches(|c: char| c.is_ascii_digit());
+        let call = text == "(" && precise::is_function(name);
+        if !call
+            && self
+                .expression
+                .ends_with(|ch: char| ch.is_ascii_alphanumeric() || ch == ')')
         {
-            self.expression.push('*');
+            self.push("*");
         }
-        self.expression.push_str(text);
+        self.push(text);
     }
 
     fn op(&mut self, text: &str) {
+        self.evaluated = false;
         if let Some(Ok(value)) = self.result.take() {
-            self.expression = value.normalized().to_plain_string();
+            self.expression = literal(&value);
+            // A negative result raised to a power keeps its sign.
+            if text == "^" && self.expression.starts_with('-') {
+                self.expression = format!("({})", self.expression);
+            }
+        } else if text == "^" {
+            // As does a number negated with ±.
+            let start = last_operand(&self.expression);
+            if self.expression[start..].starts_with("-(") {
+                self.expression.insert(start, '(');
+                self.push(")");
+            }
         }
         if self.expression.is_empty() && text != "-" {
-            self.expression.push('0');
+            self.push("0");
         }
-        self.expression.push_str(text);
+        self.push(text);
     }
 
     fn evaluate_input(&self, expression: &str) -> Result<D, &'static str> {
@@ -507,6 +628,24 @@ impl Scientific {
     }
 
     fn calculate(&mut self) {
+        // = again repeats the last operation on the result, as in Windows
+        // Calculator: 2 + 3 = = gives 8.
+        if self.evaluated
+            && let Some(Ok(value)) = &self.result
+        {
+            let start = last_operand(&self.expression);
+            if let Some(operator) = self.expression[..start]
+                .chars()
+                .next_back()
+                .filter(|c| "+-*/^%".contains(*c))
+            {
+                let mut left = literal(value);
+                if operator == '^' && left.starts_with('-') {
+                    left = format!("({left})");
+                }
+                self.expression = format!("{left}{operator}{}", &self.expression[start..]);
+            }
+        }
         self.evaluated = true;
         let mut expression = self.expression.trim().to_string();
         if expression.is_empty() {
@@ -544,25 +683,15 @@ impl Scientific {
     }
     fn wrap(&mut self, prefix: &str, suffix: &str) {
         if self.result.is_none() {
-            let mut depth = 0;
-            for (index, ch) in self.expression.char_indices().rev() {
-                match ch {
-                    ')' => depth += 1,
-                    '(' if depth > 0 => depth -= 1,
-                    '+' | '-' | '*' | '/' | '^' | '%' | '(' if depth == 0 && index > 0 => {
-                        let split = index + ch.len_utf8();
-                        let (start, last) = self.expression.split_at(split);
-                        if !last.is_empty() {
-                            self.expression = format!("{start}{prefix}{last}{suffix}");
-                            return;
-                        }
-                    }
-                    _ => {}
-                }
+            let start = last_operand(&self.expression);
+            if start > 0 && start < self.expression.len() {
+                let (before, last) = self.expression.split_at(start);
+                self.expression = format!("{before}{prefix}{last}{suffix}");
+                return;
             }
         }
         if let Some(input) = self.current_value() {
-            let input = input.normalized().to_plain_string();
+            let input = literal(&input);
             self.expression = format!("{prefix}{input}{suffix}");
             self.evaluated = false;
             self.result = Some(self.evaluate_input(&self.expression));
@@ -580,6 +709,58 @@ impl Scientific {
             Some(memory)
         };
     }
+}
+
+/// Longest expression that typing builds. Results used again can be longer.
+const MAX_TYPED: usize = 8192;
+
+/// A value as text to compute with again, keeping every digit.
+fn literal(value: &D) -> String {
+    let value = value.normalized();
+    let (digits, scale) = value.as_bigint_and_exponent();
+    // The plain form has the digits before and after the point.
+    let length = if scale > 0 {
+        value.digits().max(scale.unsigned_abs())
+    } else {
+        value.digits() + scale.unsigned_abs()
+    };
+    if length <= 120 {
+        value.to_plain_string()
+    } else {
+        format!("{digits}e{}", -scale)
+    }
+}
+
+/// Where the last operand of an expression starts: after the last operator or
+/// open bracket outside brackets. A minus sign that negates belongs to its
+/// operand, as does the sign of an exponent.
+fn last_operand(expression: &str) -> usize {
+    let mut depth = 0;
+    for (index, ch) in expression.char_indices().rev() {
+        match ch {
+            ')' => depth += 1,
+            '(' if depth > 0 => depth -= 1,
+            '(' => return index + 1,
+            ';' if depth == 0 => return index + 1,
+            ',' if depth == 0 && !russian() => return index + 1,
+            '+' | '-' | '*' | '/' | '^' | '%' if depth == 0 => {
+                let before = &expression[..index];
+                let binary = before
+                    .ends_with(|c: char| c.is_alphanumeric() || ").,!²³".contains(c));
+                let exponent = before.strip_suffix(['e', 'E']).is_some_and(|number| {
+                    number
+                        .trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ',')
+                        .len()
+                        < number.len()
+                });
+                if binary && !exponent {
+                    return index + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    0
 }
 
 pub(super) fn key_face(text: &str, tone: Tone) -> crate::Face<'_> {
@@ -645,6 +826,102 @@ mod tests {
         }
         assert_eq!(c.current_value().unwrap(), c.history[0].1);
     }
+    fn typed(text: &str) -> Scientific {
+        let mut c = Scientific::default();
+        for ch in text.chars() {
+            c.typed(&ch.to_string());
+        }
+        c
+    }
+
+    fn shown(c: &Scientific) -> String {
+        match &c.result {
+            Some(Ok(v)) => rustcalc::format::scientific(v),
+            other => format!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn typing_spells_functions_and_separates_arguments() {
+        crate::Language::English.activate();
+        for (text, want) in [
+            ("sin(30)", "0.5"),
+            ("exp(0)+1", "2"),
+            ("root(8.5,1)", "8.5"),
+            ("2e3", "2000"),
+            ("5!", "120"),
+            ("2^10", "1024"),
+            ("7%3", "1"),
+            ("1/3=*3=-1", "0"),
+            ("5=!", "120"),
+            ("2-7=^2", "25"),
+            ("3=²", "9"),
+        ] {
+            let mut c = typed(text);
+            c.calculate_once();
+            assert_eq!(shown(&c), want, "{text}: {}", c.expression);
+        }
+        crate::Language::System.activate();
+    }
+
+    #[test]
+    fn equals_again_repeats_the_last_operation() {
+        let mut c = typed("2+3=");
+        assert_eq!(shown(&c), "5");
+        c.calculate();
+        assert_eq!(shown(&c), "8");
+        c.calculate();
+        assert_eq!(shown(&c), "11");
+        let mut c = typed("10-2*3==");
+        assert_eq!(shown(&c), "12", "{}", c.expression);
+        c.command("π");
+        c.calculate();
+        c.calculate();
+        assert!(shown(&c).starts_with("3.14159"));
+    }
+
+    #[test]
+    fn keys_after_constants_brackets_and_results_stay_valid() {
+        let press = |keys: &str| {
+            let mut c = Scientific::default();
+            for key in keys.split_whitespace() {
+                c.command(key);
+            }
+            c.calculate_once();
+            shown(&c)
+        };
+        assert_eq!(press("e 2"), "2");
+        assert_eq!(press("π exp 1"), "31.415926535897932384626433832795");
+        assert_eq!(press("2 exp 4 0 = exp 2"), "2e+42");
+        assert_eq!(press("2 exp − 3 x²"), "0.000004");
+        assert_eq!(press("2 ± xʸ 2 ="), "4");
+        assert_eq!(press("2 × 3 ± x² ="), "18");
+        // A result of more digits than the old limit can be used again.
+        assert_eq!(press("1 0 0 0 n! = ÷ 9 9 9 n! ="), "1000");
+    }
+
+    #[test]
+    fn pasting_reads_grouped_numbers() {
+        crate::Language::English.activate();
+        let mut c = typed("1+");
+        c.paste(" 1,234.5\n");
+        c.calculate_once();
+        assert_eq!(shown(&c), "1235.5");
+        c.paste("sin(30)*2");
+        c.calculate_once();
+        assert_eq!(shown(&c), "1");
+        crate::Language::System.activate();
+    }
+
+    impl Scientific {
+        /// = unless the last key already was =.
+        fn calculate_once(&mut self) {
+            if !self.evaluated || self.result.is_none() {
+                self.calculate();
+            }
+        }
+    }
+
     #[test]
     fn evaluates_parentheses_trigonometry_and_factorial() {
         let value = |text| {
