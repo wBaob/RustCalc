@@ -29,7 +29,7 @@ Run `cargo bench` to time Standard and Scientific calculations without drawing o
 | Alt+1 | Standard | `200 + 10 % =` gives `220`. Operations run left to right. |
 | Alt+2 | Scientific | Enter `sin(90)` in DEG mode and press Enter. |
 | Alt+3 | Graphing | Select **ƒₓ**, enter `y=x^2` or `x^2+y^2=4`. Return to the plot with the graph button. Scroll to zoom toward the pointer and drag to pan. **Key points** in the graph settings marks roots, minima, maxima, the y-intercept and intersections; point at a mark to see its coordinates. |
-| Alt+4 | Programmer | Select HEX, DEC, OCT or BIN. Change word size or toggle bits. |
+| Alt+4 | Programmer | Select HEX, DEC, OCT or BIN. Change word size or toggle bits. Pasted numbers may start with `0x`, `0o` or `0b`; a number too large for the word size shows Overflow. Ctrl+M stores, Ctrl+R recalls and Ctrl+L clears memory, as does a right-click on the memory button. |
 | Alt+5 | Date calculation | Compare two dates or add and subtract years, months and days. |
 
 The default window measures 320 × 500 at 100% scale. Click either converter amount to change the direction. The menu also includes 13 converters. Currency downloads daily rates from [Frankfurter](https://frankfurter.dev/) and keeps a copy for offline use. Without a connection it uses that copy, then the Windows Calculator currency tables. It opens on US dollars and the currency of your Windows region. **Update rates** downloads them again. The conversion amount stays on your PC.
@@ -52,8 +52,9 @@ To publish a release, set the version in `Cargo.toml` and give the `Unreleased` 
 
 The separate CLI evaluates expressions with precedence and parentheses and keeps decimal digits exact. Run `cargo run --quiet -- "(2 + 3) * 4"`, or run it without an expression to enter lines one by one.
 
-- **Functions:** everything Scientific offers, such as `sqrt`, `sin`, `ln` and `fact` (which takes fractions through the gamma function), plus `gcd`, `lcm`, `nCr`, `nPr`, `round`, `min`, `max`, `atan2`, `hypot` and `rand()`.
+- **Functions:** everything Scientific offers, such as `sqrt`, `sin`, `ln` and `fact` (which takes fractions through the gamma function), plus `gcd`, `lcm`, `nCr`, `nPr`, `round`, `min`, `max`, `atan2`, `hypot` and `rand()`. `min`, `max`, `gcd` and `lcm` take any number of arguments, and `5!` is a factorial.
 - **Input:** a comma is a decimal separator, so a semicolon separates function arguments, as in `root(8; 3)`. `%` means remainder. The multiplication sign can be left out, as in `2pi` or `3(1 + 2)`, and `π`, `√`, `²` and `³` work too.
+- **Other bases:** integers can be written as `0x1F`, `0o17` or `0b101`, and `hex(255)`, `oct(…)` or `bin(…)` writes a whole result in base 16, 8 or 2.
 - **Variables:** `a = 5` stores a value for later lines, and `ans` holds the last result.
 - **Units:** `convert 5 km mi` converts between any units of the converter pages, by name or short form, such as `convert 100 °F °C`.
 - **Output:** results with more than 32 integer digits or below 1e-8 are written with one exponent, such as `1.6069380442589902755419620923412e+60`.

@@ -211,6 +211,7 @@ pub fn tr(text: &str) -> &str {
         "Megabits" => "мегабит",
         "Megabytes" => "Мегабайты",
         "Memory" => "Память",
+        "Memory: recall, right-click to clear" => "Память: вызвать, правый щелчок очищает",
         "Meters" => "Метры",
         "Meters per second" => "метров в секунду",
         "Metric tonnes" => "Метрические тонны",

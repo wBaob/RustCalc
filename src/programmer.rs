@@ -149,6 +149,29 @@ impl Programmer {
         self.error = None;
     }
 
+    /// Shows a pasted number. Digits are read in the current base unless a
+    /// `0x`, `0o` or `0b` prefix names another one (in HEX, `0b` starts a
+    /// hexadecimal number). Spaces, commas and underscores are ignored and a
+    /// leading minus sign negates the word. A number that doesn't fit the
+    /// word size shows Overflow; text that isn't a number changes nothing.
+    pub fn paste(&mut self, text: &str) -> Result<(), CalcError> {
+        match parse_word(text, self.radix, self.width) {
+            Ok(value) => {
+                self.set_value(value);
+                Ok(())
+            }
+            Err(CalcError::Overflow) => {
+                self.error = Some(CalcError::Overflow);
+                self.pending = None;
+                self.repeat = None;
+                self.stack.clear();
+                self.equation.clear();
+                Err(CalcError::Overflow)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Changes the word size, keeping a decimal value's sign.
     pub fn set_width(&mut self, width: u32) {
         let signed_decimal = self.radix == 10;
@@ -306,6 +329,51 @@ impl Programmer {
     }
 }
 
+/// Reads a number for a word of `width` bits, as [`Programmer::paste`] does.
+pub fn parse_word(text: &str, radix: u32, width: u32) -> Result<u64, CalcError> {
+    let digits: String = text
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, ' ' | ',' | '_' | '\u{a0}' | '\u{202f}'))
+        .collect();
+    let (negative, digits) = match digits.strip_prefix(['-', '−']) {
+        Some(rest) => (true, rest),
+        None => (false, digits.strip_prefix('+').unwrap_or(&digits)),
+    };
+    let lower = digits.to_ascii_lowercase();
+    let (radix, digits) = if let Some(rest) = lower.strip_prefix("0x") {
+        (16, rest)
+    } else if let Some(rest) = lower.strip_prefix("0o") {
+        (8, rest)
+    } else if let Some(rest) = lower.strip_prefix("0b").filter(|_| radix != 16) {
+        (2, rest)
+    } else {
+        (radix, lower.as_str())
+    };
+    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
+        return Err(CalcError::InvalidInput);
+    }
+    let magnitude = u128::from_str_radix(digits, radix).map_err(|_| CalcError::Overflow)?;
+    let limit = u128::from(mask(width));
+    let fits = if negative {
+        magnitude <= (limit >> 1) + 1
+    } else if radix == 10 {
+        // Decimal shows signed words, as Windows Calculator does.
+        magnitude <= limit >> 1
+    } else {
+        magnitude <= limit
+    };
+    if !fits {
+        return Err(CalcError::Overflow);
+    }
+    let value = magnitude as u64;
+    Ok(if negative {
+        value.wrapping_neg()
+    } else {
+        value
+    } & mask(width))
+}
+
 /// A word in `radix`: grouped digits, or a signed decimal.
 pub fn number(value: u64, radix: u32, width: u32) -> String {
     let (text, grouping) = match radix {
@@ -378,5 +446,49 @@ mod tests {
             assert_eq!(op.apply(1, mask(8), 8), Err(CalcError::Undefined));
         }
         assert_eq!(Op::Lsh.apply(1, 63, 64), Ok(1 << 63));
+    }
+
+    #[test]
+    fn reads_pasted_numbers_with_prefixes_and_reports_overflow() {
+        for (text, radix, width, expected) in [
+            ("255", 10, 64, Ok(255)),
+            ("0x1F", 10, 64, Ok(31)),
+            ("0b101", 10, 64, Ok(5)),
+            ("0o17", 16, 64, Ok(15)),
+            ("0b1", 16, 64, Ok(0xB1)),
+            ("FF FF", 16, 16, Ok(0xFFFF)),
+            ("1_000,000", 10, 64, Ok(1_000_000)),
+            ("-1", 10, 8, Ok(255)),
+            ("-128", 10, 8, Ok(128)),
+            ("127", 10, 8, Ok(127)),
+            ("128", 10, 8, Err(CalcError::Overflow)),
+            ("300", 10, 8, Err(CalcError::Overflow)),
+            ("FF", 16, 8, Ok(255)),
+            ("100", 16, 8, Err(CalcError::Overflow)),
+            (
+                "99999999999999999999999999999999999999999",
+                10,
+                64,
+                Err(CalcError::Overflow),
+            ),
+            ("12", 2, 64, Err(CalcError::InvalidInput)),
+            ("abc", 10, 64, Err(CalcError::InvalidInput)),
+            ("", 10, 64, Err(CalcError::InvalidInput)),
+        ] {
+            assert_eq!(
+                parse_word(text, radix, width),
+                expected,
+                "{text} in base {radix}"
+            );
+        }
+        let mut p = Programmer::default();
+        p.set_width(8);
+        p.set_value(5);
+        assert_eq!(p.paste("300"), Err(CalcError::Overflow));
+        assert_eq!(p.error, Some(CalcError::Overflow));
+        p.digit('7');
+        assert_eq!(p.value, 7);
+        assert_eq!(p.paste("words"), Err(CalcError::InvalidInput));
+        assert_eq!(p.value, 7);
     }
 }

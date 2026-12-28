@@ -138,7 +138,7 @@ impl Programmer {
                 1 => glyph("\u{e80a}", "Bits", 16.),
                 2 => caption(word, "Word size", 12.),
                 3 => caption("MS", "Store", 12.),
-                _ => glyph("\u{e61d}", "Memory", 16.),
+                _ => glyph("\u{e61d}", "Memory: recall, right-click to clear", 16.),
             };
             if i == usize::from(self.bits) {
                 ui.painter().rect_filled(
@@ -327,17 +327,22 @@ impl Programmer {
                 egui::Event::Copy => ui
                     .ctx()
                     .copy_text(self.value_in(self.radix).replace(' ', "")),
-                egui::Event::Paste(text) => {
-                    let text = text.trim().replace([' ', ','], "");
-                    let parsed = if self.radix == 10 {
-                        text.parse::<i64>().map(|v| v as u64)
-                    } else {
-                        u64::from_str_radix(&text, self.radix)
-                    };
-                    if let Ok(value) = parsed {
-                        self.set_value(value);
+                // An overflow shows on the display; other text is ignored.
+                egui::Event::Paste(text) => _ = self.engine.paste(&text),
+                egui::Event::Key {
+                    key: key @ (Key::M | Key::R | Key::L),
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.command => match key {
+                    Key::M => self.engine.memory = Some(self.value),
+                    Key::R => {
+                        if let Some(v) = self.memory {
+                            self.set_value(v)
+                        }
                     }
-                }
+                    _ => self.engine.memory = None,
+                },
                 _ => {}
             }
         }

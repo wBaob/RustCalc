@@ -7,6 +7,11 @@ Versions below correspond to the original commits and package versions in Cargo.
 - Show 0 when a sum cancels every digit that rounded operands carried, instead of the rounding error: `(1/3)*3 - 1` and `√2² − 2` in Scientific, the CLI and Graphing, and 1 ÷ 3 × 3 − 1 in Standard, gave −1e-100. Sums of exact numbers keep every digit.
 - Show 0 for `sin(π)`, `tan(π)` and other multiples of π in radians instead of about 1e-64.
 - Take odd roots of negative numbers with a negative degree: `root(-8; -3)` is −0.5 instead of undefined.
+- Read pasted numbers with a `0x`, `0o` or `0b` prefix in Programmer, and show Overflow for a pasted number too large for the word size instead of silently keeping its low bits.
+- Store, recall and clear Programmer memory with Ctrl+M, Ctrl+R and Ctrl+L, and name the right-click that clears it on the memory button.
+- Read the factorial sign, as in `5!`, in every mode and in the CLI.
+- Let `min`, `max`, `gcd` and `lcm` take any number of arguments.
+- Read `0x1F`, `0o17` and `0b101` in the CLI, and write whole results in other bases with `hex(…)`, `oct(…)` and `bin(…)`.
 - Update zbus to 5.19.1, which fixes RUSTSEC-2026-0724, and drop the exception for it from the audit settings.
 
 ## [2.7.1](https://github.com/wBaob/RustCalc/releases/tag/v2.7.1)

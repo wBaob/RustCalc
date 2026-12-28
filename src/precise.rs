@@ -621,6 +621,9 @@ const FUNCTIONS: &[(&str, usize)] = &[
     ("trunc", 1),
 ];
 
+/// Functions that also take more than two arguments, folding them in turn.
+const VARIADIC: &[&str] = &["gcd", "lcm", "max", "min"];
+
 /// Whether expressions can call a function with this name.
 pub fn is_function(name: &str) -> bool {
     FUNCTIONS.iter().any(|&(function, _)| function == name)
@@ -781,7 +784,8 @@ pub fn evaluate_with(
                 }
             }
             Token::Func(f, arguments) => {
-                if !FUNCTIONS.contains(&(f.as_str(), *arguments)) {
+                let variadic = VARIADIC.contains(&f.as_str()) && *arguments > 2;
+                if !variadic && !FUNCTIONS.contains(&(f.as_str(), *arguments)) {
                     return Err(match FUNCTIONS.iter().find(|(name, _)| name == f) {
                         Some(&(_, expected)) => EvalError::WrongArgumentCount {
                             name: f.clone(),
@@ -802,8 +806,9 @@ pub fn evaluate_with(
                 let value = match values.as_slice() {
                     [] => random_unit(),
                     [a] => unary(f, a.clone(), angle)?,
-                    [a, b] => binary(f, a.clone(), b.clone(), angle)?,
-                    _ => return Err(Undefined),
+                    [first, rest @ ..] => rest
+                        .iter()
+                        .try_fold(first.clone(), |acc, b| binary(f, acc, b.clone(), angle))?,
                 };
                 let inexact = inexact || !exact_function(f, &values, &value);
                 (value, inexact)
@@ -1149,5 +1154,28 @@ mod tests {
             compute("root(-8; 2)", Angle::Degrees),
             Err(EvalError::Undefined)
         );
+    }
+
+    #[test]
+    fn folds_min_max_gcd_and_lcm_over_many_arguments() {
+        for (input, expected) in [
+            ("min(4; 2; 8; 3)", "2"),
+            ("max(4; -2; 8; 3)", "8"),
+            ("gcd(12; 18; 30)", "6"),
+            ("lcm(2; 3; 4)", "12"),
+            ("5!", "120"),
+            ("3!^2", "36"),
+            ("0.5!", "0.88622692545275801364908374167057"),
+        ] {
+            assert_eq!(
+                display(&compute(input, Angle::Degrees).unwrap()),
+                expected,
+                "{input}"
+            );
+        }
+        assert!(matches!(
+            compute("round(1; 2; 3)", Angle::Degrees),
+            Err(EvalError::WrongArgumentCount { .. })
+        ));
     }
 }
