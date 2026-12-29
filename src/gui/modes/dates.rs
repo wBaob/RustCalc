@@ -3,7 +3,7 @@
 use crate::locale::{self, tr};
 use crate::{Palette, font};
 use eframe::egui::{self, RichText, Ui, Vec2};
-use jiff::{Span, ZonedDateTime, civil::Date};
+use jiff::{Span, civil::Date};
 use rustcalc::dates;
 
 pub(super) struct Dates {
@@ -22,7 +22,7 @@ enum DateMode {
 
 impl Default for Dates {
     fn default() -> Self {
-        let today = ZonedDateTime::now().date();
+        let today = crate::platform::today();
         Self {
             from: today,
             to: today,
@@ -217,7 +217,7 @@ fn calendar(ui: &mut Ui, date: &mut Date, id: &str) {
                     }
                 });
             if ui.button(tr("Today")).clicked() {
-                *date = ZonedDateTime::now().date();
+                *date = crate::platform::today();
                 month = date.first_of_month();
                 ui.close();
             }

@@ -4,6 +4,7 @@ use crate::{Palette, font, rect};
 use bigdecimal::{BigDecimal as D, ToPrimitive};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use rustcalc::expr::Expr;
+use rustcalc::plot::Program;
 use rustcalc::{Angle, precise};
 use std::{
     borrow::Cow,
@@ -123,11 +124,69 @@ impl Graph {
         self.active = 0;
     }
 
+    pub(crate) fn save(&self, saved: &mut crate::state::Saved) {
+        saved.graph_angle = self.angle.title().into();
+        saved.graph_grid = Some(self.grid);
+        saved.graph_key_points = self.key_points;
+    }
+
+    pub(crate) fn restore(&mut self, saved: &crate::state::Saved) {
+        self.angle = super::saved_angle(&saved.graph_angle).unwrap_or(Angle::Radians);
+        self.grid = saved.graph_grid.unwrap_or(true);
+        self.key_points = saved.graph_key_points;
+    }
+
+    /// Moves and zooms the plot from the keyboard: arrows, + and −, and 0 or
+    /// Home for the view it opens with.
+    fn keyboard(&mut self, ui: &Ui) {
+        // Arrows and + move the focus and type in other widgets.
+        if ui.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        let step = self.half_width / 10.0;
+        for event in ui.input(|i| i.events.clone()) {
+            match event {
+                egui::Event::Text(text) => match text.as_str() {
+                    "+" | "=" => self.zoom(1.0 / 1.5),
+                    "-" | "−" => self.zoom(1.5),
+                    "0" => self.reset_view(),
+                    _ => {}
+                },
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if !modifiers.command && !modifiers.alt => match key {
+                    egui::Key::ArrowLeft => self.center[0] -= step,
+                    egui::Key::ArrowRight => self.center[0] += step,
+                    egui::Key::ArrowUp => self.center[1] += step,
+                    egui::Key::ArrowDown => self.center[1] -= step,
+                    egui::Key::Home => self.reset_view(),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
+
+    fn zoom(&mut self, factor: f64) {
+        self.half_width = (self.half_width * factor).clamp(0.001, 1e7);
+    }
+
+    fn reset_view(&mut self) {
+        self.center = [0.0, 0.0];
+        self.half_width = 10.0;
+    }
+
     pub(crate) fn release_samples(&mut self) {
         self.samples = SampleCache::default();
     }
 
-    pub(crate) fn show(&mut self, ui: &mut Ui, palette: Palette) {
+    pub(crate) fn show(&mut self, ui: &mut Ui, palette: Palette, typing: bool) {
+        if typing && !self.editing {
+            self.keyboard(ui);
+        }
         let bounds = ui.max_rect();
         let right = bounds.right();
         let top = bounds.top();
@@ -236,12 +295,9 @@ impl Graph {
                 Palette::new(true),
             ) {
                 match i {
-                    0 => self.half_width = (self.half_width / 1.5).max(0.001),
-                    1 => self.half_width = (self.half_width * 1.5).min(1e7),
-                    2 => {
-                        self.center = [0., 0.];
-                        self.half_width = 10.;
-                    }
+                    0 => self.zoom(1.0 / 1.5),
+                    1 => self.zoom(1.5),
+                    2 => self.reset_view(),
                     3 => self.trace = !self.trace,
                     4 => {
                         self.copy_pending = true;
@@ -255,6 +311,10 @@ impl Graph {
             egui::Window::new(tr("Settings"))
                 .collapsible(false)
                 .resizable(false)
+                // Under its button, clear of the title bar and the page's
+                // own buttons.
+                .pivot(Align2::RIGHT_TOP)
+                .default_pos(Pos2::new(right - 6., top + 52.))
                 .open(&mut self.settings)
                 .show(ui.ctx(), |ui| {
                     if ui.button(self.angle.title()).clicked() {
@@ -568,7 +628,8 @@ impl Graph {
                     Stroke::new(1.0_f32, palette.border),
                 );
             }
-            if y.abs() > step * 0.01 {
+            // The arrow and the y label take the top edge.
+            if y.abs() > step * 0.01 && p.y > bounds.top() + 16.0 {
                 painter.text(
                     Pos2::new(
                         p.x.clamp(bounds.left(), bounds.right() - 30.0) + 2.0,
@@ -1064,20 +1125,26 @@ fn extrema(
     found
 }
 
-// Only raster coordinates cross the floating-point boundary. Keep literals
-// from the source expression intact when sampling each point.
+// Points come from binary arithmetic where its error is far below a pixel,
+// and otherwise from the decimal engine, which keeps the literals of the
+// source expression intact.
 struct Curve {
     expr: Expr,
+    program: Option<Program>,
     stack: RefCell<Vec<D>>,
+    quick: RefCell<Vec<(f64, f64)>>,
 }
 impl Curve {
     fn parse(text: &str) -> Option<Self> {
         if text.len() > 1024 {
             return None;
         }
+        let expr: Expr = text.parse().ok()?;
         Some(Self {
-            expr: text.parse().ok()?,
+            program: Program::new(&expr),
+            expr,
             stack: RefCell::new(Vec::new()),
+            quick: RefCell::new(Vec::new()),
         })
     }
     fn supports(&self, x: bool, y: bool) -> bool {
@@ -1090,6 +1157,13 @@ impl Curve {
         self.at(angle, Some(x), None).unwrap_or(f64::NAN)
     }
     fn at(&self, angle: Angle, x: Option<f64>, y: Option<f64>) -> Option<f64> {
+        if let Some(value) = self
+            .program
+            .as_ref()
+            .and_then(|program| program.evaluate(angle, x, y, &mut self.quick.borrow_mut()))
+        {
+            return (!value.is_nan()).then_some(value);
+        }
         let decimal = |v: f64| v.to_string().parse::<D>().ok();
         let x = x.and_then(decimal);
         let y = y.and_then(decimal);
@@ -1369,10 +1443,13 @@ mod tests {
                     precise::evaluate(&fresh, Angle::Radians, Some(&d), Some(&y), &mut Vec::new())
                         .ok()
                         .and_then(|v| v.to_f64());
-                assert_eq!(
-                    curve.at(Angle::Radians, Some(x), Some(2.)),
-                    expected,
-                    "{text} at {x}"
+                let value = curve.at(Angle::Radians, Some(x), Some(2.));
+                assert!(
+                    match (value, expected) {
+                        (Some(a), Some(b)) => (a - b).abs() <= 1e-9 * b.abs().max(1.0),
+                        (a, b) => a == b,
+                    },
+                    "{text} at {x}: {value:?} against {expected:?}"
                 );
             }
         }

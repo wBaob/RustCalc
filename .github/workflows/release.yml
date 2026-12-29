@@ -26,7 +26,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Check the version
         id: version
@@ -65,7 +65,7 @@ jobs:
       - name: Upload the executables to sign
         id: unsigned
         if: env.SIGNPATH_API_TOKEN != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unsigned
           path: unsigned/*.exe
@@ -121,7 +121,7 @@ jobs:
       # The winget and Scoop manifests stay with the workflow run instead of
       # the release's file list. The Scoop job reads them from here.
       - name: Keep the package manifests
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: package-manifests
           path: manifests
@@ -157,11 +157,11 @@ jobs:
     env:
       SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: env.SCOOP_BUCKET_TOKEN != ''
         with:
           name: package-manifests
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: env.SCOOP_BUCKET_TOKEN != ''
         with:
           repository: wBaob/scoop-bucket

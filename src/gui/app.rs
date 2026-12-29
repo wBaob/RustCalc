@@ -32,6 +32,28 @@ pub(crate) enum Page {
 }
 
 impl Page {
+    /// The name under which the saved state remembers the page.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Convert(kind) => kind.title(),
+            Self::Settings => Self::Standard.title(),
+            page => page.title(),
+        }
+    }
+
+    fn from_key(key: &str) -> Self {
+        [
+            Self::Scientific,
+            Self::Graphing,
+            Self::Programmer,
+            Self::Date,
+        ]
+        .into_iter()
+        .chain(Converter::ALL.iter().map(|&kind| Self::Convert(kind)))
+        .find(|page| page.key() == key)
+        .unwrap_or_default()
+    }
+
     fn title(self) -> &'static str {
         match self {
             Self::Standard => "Standard",
@@ -80,6 +102,8 @@ pub(crate) struct App {
     window: Option<Vec2>,
     /// Where the scroll bar of the navigation menu moved its list to.
     menu_scroll: Option<f32>,
+    /// Whether the window had the keyboard in the last frame.
+    focused: bool,
 }
 
 impl App {
@@ -113,6 +137,7 @@ impl App {
         app.standard
             .restore_memory(saved.standard_memory.iter().filter_map(number));
         app.modes.restore(saved);
+        app.page = Page::from_key(&saved.page);
         app
     }
 
@@ -125,6 +150,11 @@ impl App {
             }
             .into(),
             window: self.window.map(|size| [size.x, size.y]),
+            page: if self.page == Page::Settings {
+                self.previous_page.key().into()
+            } else {
+                self.page.key().into()
+            },
             standard_history: self
                 .standard
                 .history
@@ -217,8 +247,10 @@ impl App {
                         self.toggle_pin(ctx);
                         return;
                     }
+                    // Enter on a button that has focus presses that button.
+                    let focused = ctx.memory(|m| m.focused().is_some());
                     let action = match (key, modifiers) {
-                        (Key::Enter, Modifiers::NONE) => Some(Action::Equals),
+                        (Key::Enter, Modifiers::NONE) if !focused => Some(Action::Equals),
                         (Key::Backspace, Modifiers::NONE) => Some(Action::Backspace),
                         (Key::Delete, Modifiers::NONE) => Some(Action::ClearEntry),
                         (Key::F9, Modifiers::NONE) => Some(Action::Negate),
@@ -245,7 +277,7 @@ impl App {
                     None
                 }
                 Event::Paste(text) => {
-                    self.standard.paste_number(&text);
+                    self.standard.paste_number(&text, russian());
                     None
                 }
                 _ => None,
@@ -304,16 +336,30 @@ impl App {
         }
 
         if !self.pinned {
+            // A long title, such as the Russian one of Graphing, shrinks to
+            // leave room for the page's buttons on its right.
+            let buttons = if self.page == Page::Graphing {
+                82.0
+            } else {
+                0.0
+            };
+            let room = right - left - 54.0 - buttons;
+            let title = tr(self.page.title()).to_owned();
+            let width = ui
+                .painter()
+                .layout_no_wrap(title, semibold(19.5), palette.ink)
+                .size()
+                .x;
+            let size = if buttons > 0.0 && width > room {
+                19.5 * room / width
+            } else {
+                19.5
+            };
             label(
                 ui,
-                rect(
-                    left + 47.0,
-                    top + 2.0,
-                    (right - left - 54.0).max(200.0),
-                    40.0,
-                ),
+                rect(left + 47.0, top + 2.0, room.max(200.0), 40.0),
                 self.page.title(),
-                semibold(19.5),
+                semibold(size),
                 palette.ink,
                 Align2::LEFT_CENTER,
             );
@@ -521,7 +567,7 @@ impl App {
                                     let title = format!(
                                         "{}\n{}",
                                         localized(&item.expression),
-                                        localized(&rustcalc::format::standard(&item.result))
+                                        group_number(&rustcalc::format::standard(&item.result))
                                     );
                                     if ui
                                         .add_sized(
@@ -541,7 +587,7 @@ impl App {
                                         .add_sized(
                                             [ui.available_width(), 43.0],
                                             egui::Button::new(
-                                                RichText::new(localized(
+                                                RichText::new(group_number(
                                                     &rustcalc::format::standard(&item),
                                                 ))
                                                 .size(23.0),
@@ -1046,6 +1092,13 @@ impl App {
             }
         }
         self.keyboard(ctx);
+        // Save when the window loses the keyboard too, so that history and
+        // memory survive a shutdown that doesn't close the window.
+        let focused = ctx.input(|i| i.viewport().focused == Some(true));
+        if self.focused && !focused {
+            let _ = crate::state::store(&self.saved());
+        }
+        self.focused = focused;
         if matches!(self.page, Page::Convert(_)) && !self.converter_font_loaded {
             self.converter_font_loaded = true;
             load_converter_font(ctx);
@@ -1106,7 +1159,10 @@ impl App {
                             ui.style_mut().override_font_id = Some(font(14.));
                             ui.visuals_mut().override_text_color = Some(palette.ink);
                             ui.visuals_mut().button_frame = false;
-                            self.modes.show(self.page, ui, palette);
+                            // Keys typed over the open menu or a list, such as
+                            // Escape that closes it, stay out of the page.
+                            let typing = !self.menu && !egui::Popup::is_any_open(ui.ctx());
+                            self.modes.show(self.page, ui, palette, typing);
                         }
                     });
                     self.header(ui, bounds, palette, false);
@@ -1154,6 +1210,8 @@ pub(crate) fn text_key(text: &str) -> Option<Action> {
         "%" => Percent,
         "=" => Equals,
         "@" => Root,
+        "r" | "R" => Inverse,
+        "q" | "Q" => Square,
         _ => return None,
     })
 }

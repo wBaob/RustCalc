@@ -46,12 +46,18 @@ impl From<Record> for Rate {
 
 pub(super) type RateResult = Result<Vec<Rate>, ureq::Error>;
 
+/// The rates to show, and whether they were saved earlier because
+/// downloading new ones failed.
+type Loaded = Result<(Vec<Rate>, bool), ureq::Error>;
+
 #[derive(Default)]
 pub(crate) struct CurrencyData {
     pub(crate) started: bool,
-    pub(super) loading: Option<mpsc::Receiver<RateResult>>,
+    pub(super) loading: Option<mpsc::Receiver<Loaded>>,
     pub(super) rows: Vec<Rate>,
     pub(super) error: bool,
+    /// The rates shown are saved ones, since downloading failed.
+    pub(super) offline: bool,
 }
 
 impl CurrencyData {
@@ -70,13 +76,16 @@ impl CurrencyData {
                 Ok(rows) => {
                     // A later offline start can still convert with these.
                     let _ = save_rates(&rows);
-                    Ok(rows)
+                    Ok((rows, false))
                 }
-                Err(error) => saved_rates().or_else(windows_rates).ok_or(error),
+                Err(error) => saved_rates()
+                    .or_else(windows_rates)
+                    .map(|rows| (rows, true))
+                    .ok_or(error),
             };
-            let _ = sender.send(result.map(|mut rows| {
+            let _ = sender.send(result.map(|(mut rows, offline)| {
                 order_rates(&mut rows, local_currency().as_deref());
-                rows
+                (rows, offline)
             }));
             context.request_repaint();
         });
@@ -85,7 +94,8 @@ impl CurrencyData {
     pub(super) fn poll(&mut self) {
         if let Some(receiver) = &self.loading {
             match receiver.try_recv() {
-                Ok(Ok(rows)) => {
+                Ok(Ok((rows, offline))) => {
+                    self.offline = offline;
                     self.rows = rows;
                     self.loading = None;
                 }
@@ -130,8 +140,7 @@ pub(super) fn windows_rates() -> Option<Vec<Rate>> {
         .join("Packages/Microsoft.WindowsCalculator_8wekyb3d8bbwe/LocalCache");
     let path = dir.join("CURRENCY_CONVERTER_ALL_RATIOS_DATA.txt");
     let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
-    let modified = jiff::Timestamp::try_from(modified).ok()?;
-    let date = crate::locale::date_time(&modified.to_zoned_datetime(jiff::tz::TimeZone::system()));
+    let date = crate::locale::date_time(crate::platform::local_time(modified)?);
     let quotes: Vec<Quote> = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let metadata: Vec<Currency> = serde_json::from_slice(
         &std::fs::read(dir.join("CURRENCY_CONVERTER_STATIC_DATA.txt")).ok()?,
@@ -190,13 +199,24 @@ pub(super) fn fetch_rates() -> RateResult {
 
 /// Puts the US dollar first and the currency of the user's region second, so
 /// the converter opens on that pair. With dollars as the local currency,
-/// euros come second.
+/// euros come second. The rest follow by name.
 pub(super) fn order_rates(rows: &mut [Rate], local: Option<&str>) {
-    let second = local.filter(|code| *code != "USD").unwrap_or("EUR");
-    rows.sort_by_key(|rate| match rate.quote.as_str() {
-        "USD" => 0,
-        code if code == second => 1,
-        _ => 2,
+    let second = local
+        .filter(|code| *code != "USD" && rows.iter().any(|rate| rate.quote == *code))
+        .unwrap_or("EUR");
+    let russian = crate::russian();
+    rows.sort_by_cached_key(|rate| {
+        let rank = match rate.quote.as_str() {
+            "USD" => 0,
+            code if code == second => 1,
+            _ => 2,
+        };
+        let name = if rate.label.is_empty() {
+            super::currency_names::name(&rate.quote, russian).unwrap_or(&rate.quote)
+        } else {
+            &rate.label
+        };
+        (rank, name.to_owned())
     });
 }
 
@@ -301,7 +321,8 @@ mod tests {
         order_rates(&mut rows, Some("KZT"));
         assert_eq!(quotes(&rows), ["USD", "KZT", "AUD", "EUR"]);
         order_rates(&mut rows, Some("USD"));
-        assert_eq!(quotes(&rows), ["USD", "EUR", "KZT", "AUD"]);
+        assert_eq!(quotes(&rows), ["USD", "EUR", "AUD", "KZT"]);
+        // A region without its currency in the rates gets euros second.
         order_rates(&mut rows, Some("XXX"));
         assert_eq!(quotes(&rows)[..2], ["USD", "EUR"]);
     }

@@ -252,7 +252,9 @@ pub fn tr(text: &str) -> &str {
         "Quarts (UK)" => "кварт (Соединенное Королевство)",
         "Quarts (US)" => "кварт (США)",
         "Radians" => "Радианы",
+        "Offline. Rates as of" => "Нет сети. Курсы на",
         "Rates as of" => "Курсы на",
+        "Search" => "Поиск",
         "Recall" => "Вызвать из памяти",
         "Recall memory" => "Вызвать из памяти",
         "Reciprocal" => "Обратное число",
@@ -321,10 +323,6 @@ pub fn tr(text: &str) -> &str {
         "Zetabytes" => "Зетабайты",
         "About equal to" => "Примерно равно",
         "Updated" => "Обновлено",
-        "United States - Dollar" => "США - Доллар",
-        "Kazakhstan - Tenge" => "Казахстан - Тенге",
-        "Euro Area - Euro" => "Еврозона - Евро",
-        "Russia - Ruble" => "Россия - Рубль",
         "Select which app theme to display" => "Выберите тему приложения",
         "Could not save the theme" => "Не удалось сохранить тему",
         "UI assets © Microsoft Corporation." => "Ресурсы интерфейса © Microsoft.",
@@ -376,7 +374,7 @@ pub fn long_date(date: Date) -> String {
 }
 
 /// A local file time, as the currency rates' date shows.
-pub fn date_time(time: &jiff::ZonedDateTime) -> String {
+pub fn date_time(time: jiff::civil::DateTime) -> String {
     time.strftime(if russian() {
         "%d.%m.%Y %H:%M"
     } else {
@@ -442,18 +440,16 @@ mod tests {
     #[test]
     fn writes_dates_in_each_language() {
         let date = Date::new(2024, 2, 9).unwrap();
-        let time = jiff::Timestamp::from_second(1_707_486_300)
-            .unwrap()
-            .to_zoned_datetime(jiff::tz::TimeZone::UTC);
+        let time = jiff::civil::datetime(2024, 2, 9, 13, 45, 0, 0);
         Language::English.activate();
         assert_eq!(short_date(date), "February 9, 2024");
         assert_eq!(long_date(date), "Friday, February 9, 2024");
-        assert_eq!(date_time(&time), "2/9/2024 1:45 PM");
+        assert_eq!(date_time(time), "2/9/2024 1:45 PM");
         assert_eq!(month_name(11), "December");
         assert_eq!(weekdays(date.first_of_month().weekday()).1, 4);
         Language::Russian.activate();
         assert_eq!(long_date(date), "09.02.2024");
-        assert_eq!(date_time(&time), "09.02.2024 13:45");
+        assert_eq!(date_time(time), "09.02.2024 13:45");
         assert_eq!(weekdays(date.first_of_month().weekday()).1, 3);
     }
     #[test]

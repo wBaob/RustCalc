@@ -188,12 +188,66 @@ impl Category {
     }
 }
 
-/// Finds units by English name or by English or Russian short form, such
-/// as "Kilometers", "km" or "км". Short forms match their case first, so "Mb"
-/// is megabits and "MB" megabytes; other case and a missing ° match after.
+/// Other ways to write a unit, without regard to case. US measures stand for
+/// the short names that both the US and the UK use.
+const ALIASES: &[(&str, &str)] = &[
+    ("gal", "Gallons (US)"),
+    ("tsp", "Teaspoons (US)"),
+    ("tbsp", "Tablespoons (US)"),
+    ("cup", "Cups (US)"),
+    ("pt", "Pints (US)"),
+    ("qt", "Quarts (US)"),
+    ("floz", "Fluid ounces (US)"),
+    ("fl oz", "Fluid ounces (US)"),
+    ("ton", "Short tons (US)"),
+    ("tonne", "Metric tonnes"),
+    ("lbs", "Pounds"),
+    ("foot", "Feet"),
+    ("inch", "Inches"),
+    ("um", "Microns"),
+    ("kph", "Kilometers per hour"),
+    ("kmh", "Kilometers per hour"),
+    ("sec", "Seconds"),
+    ("h", "Hours"),
+    ("hrs", "Hours"),
+    ("hp", "Horsepower (US)"),
+    ("л. с.", "Horsepower (US)"),
+    ("л.с.", "Horsepower (US)"),
+    ("фунт", "Pounds"),
+    ("мили", "Miles"),
+    ("миль", "Miles"),
+    ("дюймы", "Inches"),
+    ("дюймов", "Inches"),
+    ("футы", "Feet"),
+    ("футов", "Feet"),
+    // Short forms of earlier versions.
+    ("ba", "Bars"),
+    ("Ki", "Kibibits"),
+    ("Mi", "Mebibits"),
+    ("Gi", "Gibibits"),
+    ("Ti", "Tebibits"),
+    ("Pi", "Pebibits"),
+    ("Ei", "Exbibits"),
+    ("Zi", "Zebibits"),
+    ("Yi", "Yobibits"),
+];
+
+/// Finds units by English name, singular or plural, or by English or Russian
+/// short form, such as "Kilometers", "km" or "км". Short forms match their
+/// case first, so "Mb" is megabits and "MB" megabytes; other case, a missing
+/// ° and 2 or 3 for ² and ³ match after.
 pub fn find(text: &str) -> Vec<(Category, Unit)> {
-    let plain = |name: &str| name.trim().trim_start_matches('°').to_owned();
+    let plain = |name: &str| {
+        name.trim()
+            .trim_start_matches('°')
+            .replace('²', "2")
+            .replace('³', "3")
+    };
     let wanted = plain(text);
+    let alias = ALIASES
+        .iter()
+        .find(|(alias, _)| alias.to_lowercase() == wanted.to_lowercase())
+        .map(|&(_, name)| name);
     let matching = |exact: bool| {
         let mut found = Vec::new();
         for category in Category::ALL {
@@ -201,11 +255,17 @@ pub fn find(text: &str) -> Vec<(Category, Unit)> {
                 let (english, russian) = unit.abbreviations();
                 let short = [english, russian].map(plain);
                 let hit = if exact {
-                    short.contains(&wanted) || plain(unit.name).eq_ignore_ascii_case(&wanted)
+                    let name = plain(unit.name);
+                    short.contains(&wanted)
+                        || name.eq_ignore_ascii_case(&wanted)
+                        || name
+                            .strip_suffix('s')
+                            .is_some_and(|one| one.eq_ignore_ascii_case(&wanted))
                 } else {
-                    short
-                        .iter()
-                        .any(|name| name.to_lowercase() == wanted.to_lowercase())
+                    alias == Some(unit.name)
+                        || short
+                            .iter()
+                            .any(|name| name.to_lowercase() == wanted.to_lowercase())
                 };
                 if hit {
                     found.push((category, unit));
@@ -290,7 +350,7 @@ const ENERGY: &[Unit] = &[
     Unit::new("Thermal calories", "4.184", "0.0"),
     Unit::new("Food calories", "4184.0", "0.0"),
     Unit::new("Foot-pounds", "1.3558179483314004", "0.0"),
-    Unit::new("British thermal units", "1055.056", "0.0"),
+    Unit::new("British thermal units", "1055.05585262", "0.0"),
     Unit::new("Kilowatt-hours", "3600000.0", "0.0"),
 ];
 
@@ -334,7 +394,7 @@ const POWER: &[Unit] = &[
     Unit::new("Kilowatts", "1000.0", "0.0"),
     Unit::new("Horsepower (US)", "745.69987158227022", "0.0"),
     Unit::new("Foot-pounds/minute", "1.3558179483314004/60", "0.0"),
-    Unit::new("BTUs/minute", "1055.056/60", "0.0"),
+    Unit::new("BTUs/minute", "1055.05585262/60", "0.0"),
 ];
 
 const DATA: &[Unit] = &[
@@ -417,7 +477,7 @@ fn abbreviations(name: &'static str) -> (&'static str, &'static str) {
         "Pints (UK)" => ("pt (UK)", "пинта (Соединенное Королевство)"),
         "Quarts (UK)" => ("qt (UK)", "кварта (Соединенное Королевство)"),
         "Gallons (UK)" => ("gal (UK)", "галлон (Соединенное Королевство)"),
-        "Angstroms" => ("A", "А"),
+        "Angstroms" => ("Å", "Å"),
         "Nanometers" => ("nm", "нм"),
         "Microns" => ("µm", "мкм"),
         "Millimeters" => ("mm", "мм"),
@@ -429,9 +489,9 @@ fn abbreviations(name: &'static str) -> (&'static str, &'static str) {
         "Yards" => ("yd", "ярд"),
         "Miles" => ("mi", "миля"),
         "Nautical miles" => ("nmi", "морская миля"),
-        "Carats" => ("CD", "Компакт-диск"),
+        "Carats" => ("ct", "кар"),
         "Milligrams" => ("mg", "мг"),
-        "Centigrams" => ("cg", "cг"),
+        "Centigrams" => ("cg", "сг"),
         "Decigrams" => ("dg", "дг"),
         "Grams" => ("g", "г"),
         "Dekagrams" => ("dag", "даг"),
@@ -489,39 +549,39 @@ fn abbreviations(name: &'static str) -> (&'static str, &'static str) {
         "Nibble" => ("nybl", "nybl"),
         "Bytes" => ("B", "Б"),
         "Kilobits" => ("Kb", "Кбит"),
-        "Kibibits" => ("Ki", "Ки"),
+        "Kibibits" => ("Kibit", "Кибит"),
         "Kilobytes" => ("KB", "КБ"),
         "Kibibytes" => ("KiB", "КиБ"),
         "Megabits" => ("Mb", "Мбит"),
-        "Mebibits" => ("Mi", "Ми"),
+        "Mebibits" => ("Mibit", "Мибит"),
         "Megabytes" => ("MB", "МБ"),
         "Mebibytes" => ("MiB", "МиБ"),
         "Gigabits" => ("Gb", "Гбит"),
-        "Gibibits" => ("Gi", "Ги"),
+        "Gibibits" => ("Gibit", "Гибит"),
         "Gigabytes" => ("GB", "ГБ"),
         "Gibibytes" => ("GiB", "ГиБ"),
-        "Terabits" => ("Tb", "ТБ"),
-        "Tebibits" => ("Ti", "Ти"),
+        "Terabits" => ("Tb", "Тбит"),
+        "Tebibits" => ("Tibit", "Тибит"),
         "Terabytes" => ("TB", "ТБ"),
         "Tebibytes" => ("TiB", "ТиБ"),
         "Petabits" => ("Pb", "Пбит"),
-        "Pebibits" => ("Pi", "Пи"),
+        "Pebibits" => ("Pibit", "Пибит"),
         "Petabytes" => ("PB", "ПБ"),
         "Pebibytes" => ("PiB", "ПиБ"),
-        "Exabits" => ("E", "Э"),
-        "Exbibits" => ("Ei", "Эи"),
+        "Exabits" => ("Eb", "Эбит"),
+        "Exbibits" => ("Eibit", "Эибит"),
         "Exabytes" => ("EB", "ЭБ"),
         "Exbibytes" => ("EiB", "ЭиБ"),
-        "Zetabits" => ("Z", "З"),
-        "Zebibits" => ("Zi", "Зи"),
+        "Zetabits" => ("Zb", "Збит"),
+        "Zebibits" => ("Zibit", "Зибит"),
         "Zetabytes" => ("ZB", "ЗБ"),
         "Zebibytes" => ("ZiB", "ЗиБ"),
-        "Yottabits" => ("Y", "Й"),
-        "Yobibits" => ("Yi", "Йи"),
+        "Yottabits" => ("Yb", "Йбит"),
+        "Yobibits" => ("Yibit", "Йибит"),
         "Yottabytes" => ("YB", "ЙБ"),
         "Yobibytes" => ("YiB", "ЙиБ"),
         "Atmospheres" => ("atm", "атм"),
-        "Bars" => ("ba", "бар"),
+        "Bars" => ("bar", "бар"),
         "Kilopascals" => ("kPa", "кПа"),
         "Millimeters of mercury" => ("mmHg", "мм рт. ст."),
         "Pascals" => ("Pa", "Па"),
@@ -778,5 +838,25 @@ mod tests {
             [(Category::Pressure, "Millimeters of mercury")]
         );
         assert!(names("parsec").is_empty());
+        assert_eq!(names("ct"), [(Category::Weight, "Carats")]);
+        assert_eq!(names("ТБ"), [(Category::Data, "Terabytes")]);
+        assert_eq!(names("mile"), [(Category::Length, "Miles")]);
+        assert_eq!(names("gal"), [(Category::Volume, "Gallons (US)")]);
+        assert_eq!(names("m2"), [(Category::Area, "Square meters")]);
+        assert_eq!(names("lbs"), [(Category::Weight, "Pounds")]);
+        assert_eq!(names("h"), [(Category::Time, "Hours")]);
+    }
+
+    #[test]
+    fn short_forms_name_one_unit_each() {
+        for category in Category::ALL {
+            for &unit in category.units() {
+                let (english, russian) = unit.abbreviations();
+                for short in [english, russian] {
+                    let found = find(short);
+                    assert_eq!(found, [(category, unit)], "{short}");
+                }
+            }
+        }
     }
 }

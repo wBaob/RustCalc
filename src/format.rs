@@ -33,6 +33,86 @@ fn with_exponent(rounded: &D) -> String {
     format!("{sign}{first}{point}{rest}e{:+}", magnitude(rounded))
 }
 
+/// Writes 32 significant digits with an exponent whatever the size, as F-E
+/// does.
+pub fn exponent(value: &D) -> String {
+    let rounded = round_significant(value, SCIENTIFIC_DIGITS);
+    if rounded.is_zero() {
+        return "0e+0".into();
+    }
+    with_exponent(&rounded)
+}
+
+/// Reads a number copied from elsewhere, with or without digit grouping.
+///
+/// Spaces, apostrophes and underscores group digits. With both a point and a
+/// comma, the later one is the decimal separator. A comma alone separates
+/// the decimals when `decimal_comma` says so, or when it cannot be grouping,
+/// which is how the calculator has always read `1,5`.
+pub fn pasted_number(text: &str, decimal_comma: bool) -> Option<D> {
+    let text: String = text
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '_' | '\'' | '\u{a0}' | '\u{202f}' | '\u{2009}'))
+        .map(|c| if c == '\u{2212}' { '-' } else { c })
+        .collect();
+    let (mantissa, exponent) = match text.find(['e', 'E']) {
+        Some(at) => text.split_at(at),
+        None => (text.as_str(), ""),
+    };
+    // Whether `separator` splits the digits before the decimals in threes.
+    let groups = |part: &str, separator: char| {
+        let mut runs = part.trim_start_matches(['-', '+']).split(separator);
+        runs.next()
+            .is_some_and(|first| (1..=3).contains(&first.len()) && first != "0")
+            && runs.all(|run| run.len() == 3 && run.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let decimal = match (mantissa.rfind('.'), mantissa.rfind(',')) {
+        (Some(point), Some(comma)) => Some(if point > comma { '.' } else { ',' }),
+        (None, Some(_)) => {
+            let commas = mantissa.matches(',').count();
+            let grouping = groups(mantissa, ',') && (commas > 1 || !decimal_comma);
+            (!grouping).then_some(',')
+        }
+        (Some(_), None) => {
+            let grouping = mantissa.matches('.').count() > 1 && decimal_comma;
+            (!grouping).then_some('.')
+        }
+        (None, None) => None,
+    };
+    let (whole, fraction) = match decimal {
+        Some(separator) => {
+            let (whole, fraction) = mantissa.rsplit_once(separator)?;
+            // The decimal separator comes once.
+            if whole.contains(separator) {
+                return None;
+            }
+            (whole, Some(fraction))
+        }
+        None => (mantissa, None),
+    };
+    let grouped = whole.contains([',', '.']);
+    if grouped {
+        let separator = if whole.contains(',') { ',' } else { '.' };
+        if !groups(whole, separator) {
+            return None;
+        }
+    }
+    let mut plain: String = whole.chars().filter(|c| !matches!(c, ',' | '.')).collect();
+    if let Some(fraction) = fraction {
+        plain.push('.');
+        plain.push_str(fraction);
+    }
+    plain.push_str(exponent);
+    if !plain.bytes().any(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    plain
+        .parse::<D>()
+        .ok()
+        .filter(|value| value.digits() <= 4096 && magnitude(value).abs() <= 9999)
+}
+
 /// Rounds to 32 significant digits, the precision Scientific shows.
 ///
 /// Numbers from 1e-8 up to 32 integer digits are written in full. Others use
@@ -82,7 +162,9 @@ pub fn converted(n: &D, input: &str) -> String {
         return "0".into();
     }
     if !(-14..15).contains(&magnitude(n)) {
-        return format!("{n:.6e}");
+        // Seven significant digits, written as other modes write exponents.
+        let rounded = round_significant(n, 7);
+        return with_exponent(&rounded);
     }
     let input = if input.contains('.') {
         input.trim_end_matches('0')
@@ -177,10 +259,43 @@ mod tests {
         assert_eq!(converted(&d("0.017453292519943295"), "1"), "0.017453");
         assert_eq!(converted(&(D::from(1) / 3), "1"), "0.333333");
         assert_eq!(converted(&d("1.23456789"), "1.23456789"), "1.23456789");
+        assert_eq!(converted(&d("123456789012345678"), "1"), "1.234568e+17");
+        assert_eq!(converted(&d("1e20"), "1"), "1e+20");
         assert_eq!(currency(&d("1234.5678"), "USD"), "1234.57");
         assert_eq!(currency(&d("1234.5678"), "JPY"), "1235");
         assert_eq!(currency(&d("0.000123456"), "EUR"), "0.00012346");
         assert_eq!(fixed(&d("2.50"), 1), "2.5");
+    }
+
+    #[test]
+    fn reads_pasted_numbers() {
+        for (text, comma, expected) in [
+            ("1,234", false, Some("1234")),
+            ("1,234,567.5", false, Some("1234567.5")),
+            ("1,5", false, Some("1.5")),
+            ("0,125", false, Some("0.125")),
+            ("1,234", true, Some("1.234")),
+            ("1\u{a0}234,5", true, Some("1234.5")),
+            ("1.234,5", false, Some("1234.5")),
+            ("1.234.567", true, Some("1234567")),
+            ("1.234.567", false, None),
+            ("1'000 000", false, Some("1000000")),
+            ("−2.5e3", false, Some("-2500")),
+            ("12,34,5", false, None),
+            ("1,23.4", false, None),
+            ("abc", false, None),
+            ("", false, None),
+            ("1e999999999", false, None),
+        ] {
+            assert_eq!(
+                pasted_number(text, comma),
+                expected.map(d),
+                "{text} comma={comma}"
+            );
+        }
+        assert_eq!(exponent(&d("12345")), "1.2345e+4");
+        assert_eq!(exponent(&d("-0.00012")), "-1.2e-4");
+        assert_eq!(exponent(&D::zero()), "0e+0");
     }
 
     #[test]

@@ -104,7 +104,8 @@ pub struct Programmer {
     repeat: Option<(u64, Op)>,
     waiting: bool,
     replace: bool,
-    stack: Vec<Option<(u64, Op)>>,
+    /// The pending operation and equation outside each open parenthesis.
+    stack: Vec<(Option<(u64, Op)>, String)>,
 }
 
 impl Default for Programmer {
@@ -226,9 +227,21 @@ impl Programmer {
             return;
         }
         self.pending = Some((self.value, op));
-        self.equation = format!("{} {}", self.value_in(self.radix), op.name());
+        self.equation = format!(
+            "{}{} {}",
+            self.outer(),
+            self.value_in(self.radix),
+            op.name()
+        );
         self.waiting = true;
         self.repeat = None;
+    }
+
+    /// The equation up to the innermost open parenthesis.
+    fn outer(&self) -> String {
+        self.stack
+            .last()
+            .map_or_else(String::new, |(_, equation)| equation.clone())
     }
 
     fn equals(&mut self) {
@@ -242,7 +255,8 @@ impl Programmer {
             .or_else(|| self.repeat.map(|(right, op)| (self.value, right, op)));
         if let Some((left, right, op)) = operation {
             self.equation = format!(
-                "{} {} {} =",
+                "{}{} {} {} =",
+                self.outer(),
                 number(left, self.radix, self.width),
                 op.name(),
                 number(right, self.radix, self.width)
@@ -264,22 +278,40 @@ impl Programmer {
     pub fn command(&mut self, key: &str) {
         match key {
             "(" => {
-                self.stack.push(self.pending.take());
+                // After a finished calculation the old equation is done with.
+                let mut equation = if self.equation.ends_with('=') {
+                    String::new()
+                } else {
+                    self.equation.clone()
+                };
+                if !equation.is_empty() && !equation.ends_with('(') {
+                    equation.push(' ');
+                }
+                equation.push('(');
+                self.equation.clone_from(&equation);
+                self.stack.push((self.pending.take(), equation));
                 self.value = 0;
                 self.waiting = false;
                 self.replace = true;
                 self.repeat = None;
-                self.equation.push('(');
             }
             ")" => {
-                if let Some(pending) = self.stack.pop() {
-                    if self.pending.is_some() {
+                if !self.stack.is_empty() {
+                    let operand = if self.pending.is_some() {
                         self.equals();
+                        String::new()
+                    } else {
+                        number(self.value, self.radix, self.width)
+                    };
+                    let inner = self.equation.trim_end_matches(" =").to_owned();
+                    if let Some((pending, _)) = self.stack.pop() {
+                        // The finished group, as in `12 + (3 × 4)`.
+                        self.equation = format!("{inner}{operand})");
+                        self.pending = pending;
+                        self.waiting = false;
+                        self.replace = true;
+                        self.repeat = None;
                     }
-                    self.pending = pending;
-                    self.waiting = false;
-                    self.replace = true;
-                    self.repeat = None;
                 }
             }
             "=" => {
@@ -301,7 +333,12 @@ impl Programmer {
                 self.replace = false;
             }
             "⌫" if !self.waiting && !self.replace && self.error.is_none() => {
-                self.value /= u64::from(self.radix)
+                self.value = if self.radix == 10 {
+                    // A word typed in another base may read as negative.
+                    (signed(self.value, self.width) / 10) as u64 & mask(self.width)
+                } else {
+                    self.value / u64::from(self.radix)
+                };
             }
             "±" => self.set_value(0u64.wrapping_sub(self.value)),
             "NOT" => self.set_value(!self.value),
@@ -331,6 +368,16 @@ impl Programmer {
 
 /// Reads a number for a word of `width` bits, as [`Programmer::paste`] does.
 pub fn parse_word(text: &str, radix: u32, width: u32) -> Result<u64, CalcError> {
+    // A comma groups digits, so one before fewer than three is a decimal
+    // comma, and 1,5 must not become 15.
+    if text
+        .trim()
+        .split(',')
+        .skip(1)
+        .any(|run| run.chars().take_while(char::is_ascii_alphanumeric).count() < 3)
+    {
+        return Err(CalcError::InvalidInput);
+    }
     let digits: String = text
         .trim()
         .chars()
@@ -438,6 +485,40 @@ mod tests {
     }
 
     #[test]
+    fn shows_the_whole_expression_inside_parentheses() {
+        let mut p = Programmer::default();
+        for key in ["1", "2", "+", "(", "3", "×"] {
+            match key.chars().next().filter(char::is_ascii_digit) {
+                Some(digit) => p.digit(digit),
+                None => p.command(key),
+            }
+        }
+        assert_eq!(p.equation, "12 + (3 ×");
+        p.digit('4');
+        p.command(")");
+        assert_eq!(p.equation, "12 + (3 × 4)");
+        assert_eq!(p.value, 12);
+        p.command("=");
+        assert_eq!(p.equation, "12 + 12 =");
+        assert_eq!(p.value, 24);
+        p.command("(");
+        assert_eq!(p.equation, "(");
+    }
+
+    #[test]
+    fn backspace_keeps_a_negative_decimal_word_in_range() {
+        let mut p = Programmer::default();
+        p.set_width(8);
+        p.radix = 16;
+        p.command("C");
+        p.digit('F');
+        p.digit('F');
+        p.radix = 10;
+        p.command("⌫");
+        assert_eq!(p.value_in(10), "0");
+    }
+
+    #[test]
     fn rejects_shifts_by_the_word_size_or_more() {
         for op in [Op::Lsh, Op::Rsh, Op::LogicalRsh] {
             assert_eq!(op.apply(1, 8, 8), Err(CalcError::Undefined));
@@ -458,6 +539,7 @@ mod tests {
             ("0b1", 16, 64, Ok(0xB1)),
             ("FF FF", 16, 16, Ok(0xFFFF)),
             ("1_000,000", 10, 64, Ok(1_000_000)),
+            ("1,5", 10, 64, Err(CalcError::InvalidInput)),
             ("-1", 10, 8, Ok(255)),
             ("-128", 10, 8, Ok(128)),
             ("127", 10, 8, Ok(127)),

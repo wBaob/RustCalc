@@ -33,8 +33,9 @@ astro-float-num = { version = "0.3", default-features = false, features = ["std"
 [dependencies.jiff]
 version = "1.1"
 default-features = false
-# Windows has no time zone database of its own, so the app bundles one.
-features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"]
+# Only calendar dates. The app asks Windows for the local time, so it needs
+# no time zone database.
+features = ["std"]
 
 [dependencies.serde]
 version = "1"
@@ -72,10 +73,10 @@ optional=true
 version = "0.4"
 
 [profile.release]
-lto = "thin"
+lto = "fat"
 strip = "symbols"
-# One code generation unit optimizes across the whole crate, and aborting on
-# a panic drops the unwinding tables. Both make the executables smaller.
+# Optimizing across every crate as one unit and aborting on a panic, which
+# drops the unwinding tables, both make the executables smaller.
 codegen-units = 1
 panic = "abort"
 

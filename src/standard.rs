@@ -167,12 +167,9 @@ impl Calculator {
         self.entry.value().map(|_| self.display())
     }
 
-    pub fn paste_number(&mut self, text: &str) {
-        let normalized = text.trim().replace(',', ".").replace('−', "-");
-        if let Ok(value) = normalized.parse::<D>()
-            && value.fractional_digit_count().unsigned_abs() < 10000
-            && value.digits() < 10000
-        {
+    /// Shows a pasted number, read as [`crate::format::pasted_number`] does.
+    pub fn paste_number(&mut self, text: &str, decimal_comma: bool) {
+        if let Some(value) = crate::format::pasted_number(text, decimal_comma) {
             self.begin_entry();
             self.entry = Entry::Result(value);
         }
@@ -199,7 +196,9 @@ impl Calculator {
                 self.entry = Entry::Editing("0".into());
             }
             Action::Backspace => {
-                if let Entry::Editing(text) = &mut self.entry {
+                if self.error().is_some() {
+                    self.clear();
+                } else if let Entry::Editing(text) = &mut self.entry {
                     text.pop();
                     if text.is_empty() || text == "-" {
                         text.clear();
@@ -312,7 +311,9 @@ impl Calculator {
     }
 
     fn equals(&mut self) {
+        // = also dismisses an error, as in Windows Calculator.
         let Some(value) = self.entry.value() else {
+            self.clear();
             return;
         };
         let (left, operator, right) = if let Some((left, operator)) = self.pending.take() {
@@ -446,7 +447,7 @@ mod tests {
     #[test]
     fn exact_history_and_memory() {
         let mut c = Calculator::default();
-        c.paste_number("9007199254740993");
+        c.paste_number("9007199254740993", false);
         c.press(MemoryStore);
         c.press(Binary(Add));
         c.press(Digit('1'));
@@ -574,6 +575,19 @@ mod tests {
             calculator.press(action);
         }
         assert_eq!(calculator.display(), "-2.3");
+    }
+
+    #[test]
+    fn backspace_and_equals_dismiss_an_error() {
+        for key in [Backspace, Equals] {
+            let mut c = Calculator::default();
+            for action in [Digit('1'), Binary(Divide), Digit('0'), Equals, key] {
+                c.press(action);
+            }
+            assert_eq!(c.error(), None);
+            assert_eq!(c.display(), "0");
+            assert_eq!(c.equation(), "");
+        }
     }
 
     #[test]

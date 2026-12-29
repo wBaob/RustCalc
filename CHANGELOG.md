@@ -4,6 +4,33 @@ Versions below correspond to the original commits and package versions in Cargo.
 
 ## Unreleased
 
+### Fixed
+
+- Finish `4^0.5`, `16^0.25`, `2.25^0.5` and `root(4; 2)`, which never returned: in Scientific and Graphing the window stopped responding.
+- Give whole numbers where rounding error hid them: `floor(1/3*3)` was 0, `ceil(sqrt(2)^2)` was 3 and `(1/3*3) % 1` was 1.
+- Keep large powers exact and accept results up to 1e9999, so `10^3000` has a value and `1e40/3*3 - 1e40` is 0.
+- Convert terabytes as terabytes in the Russian CLI: `convert 1 ТБ ГБ` read `ТБ` as terabits. Terabits are now `Тбит`.
+- Use the international BTU, and fix short names that were wrong or shared, such as carats, centigrams, bars and the binary bit units.
+- Type functions, brackets and `^ % ! ² ³` in Scientific from the keyboard, use the comma as the argument separator in English, keep the sign of a negative number raised to a power, and repeat the last operation when = is pressed again.
+- Read `1,234` pasted as a number as one thousand two hundred thirty-four in English instead of 1.234.
+- In Programmer, don't read `1,5` as 15, keep the sign on Backspace and keep the outer expression after a closing bracket.
+- Show the menu and window icons on Windows 10, keep the Russian Graphing title off its buttons, and keep Escape on an open list from clearing the amount.
+
+### Added
+
+- Name every currency in English and Russian, sort the lists by name and search them by country, currency or code, and say when the rates are saved ones.
+- Keyboard shortcuts for Scientific, Programmer and Graphing, and R and Q in Standard; the README lists them.
+- Keep the open page, angle units, graph settings and the Programmer base and word size between runs, and save when the window loses focus.
+- In the CLI, read more unit names, `to`, `в` and `=` between units and numbers written against their unit, list units with `units`, show help with `help`, read function names in any case with their Russian-textbook aliases, and say when a function is missing its brackets.
+
+### Faster and smaller
+
+- Draw graphs with floating-point arithmetic that tracks its own error and asks the decimal engine only where that can't be trusted: in tests of 900 points per curve this was 2 to 500 times faster.
+- Ship no time zone database and optimize across crates, which makes the app about 10% smaller.
+- Run the workflows on actions that use Node 24.
+
+### Download
+
 - Name the release files after RustCalc: `RustCalc.exe` for the app, `RustCalc-CLI.exe` for the command-line calculator and `RustCalc-VERSION.zip` for both, and start the release notes with a short guide to them in Russian and English. The download link is now `releases/latest/download/RustCalc.exe`.
 - Keep the winget and Scoop manifests with the workflow run instead of the release's file list, and fix the paths in them: the programs sit in a `RustCalc` folder inside the ZIP.
 

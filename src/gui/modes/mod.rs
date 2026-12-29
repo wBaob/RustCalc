@@ -2,6 +2,7 @@
 
 mod converter;
 mod currency;
+mod currency_names;
 mod dates;
 mod graph;
 mod programmer;
@@ -30,6 +31,8 @@ pub struct Modes {
 impl Modes {
     pub(crate) fn save(&self, saved: &mut crate::state::Saved) {
         self.scientific.save(saved);
+        self.programmer.save(saved);
+        self.graph.save(saved);
         saved.equations = self
             .graph
             .equations()
@@ -41,6 +44,8 @@ impl Modes {
 
     pub(crate) fn restore(&mut self, saved: &crate::state::Saved) {
         self.scientific.restore(saved);
+        self.programmer.restore(saved);
+        self.graph.restore(saved);
         self.graph.set_equations(&saved.equations);
     }
 
@@ -55,13 +60,14 @@ impl Modes {
     pub fn toggle_history(&mut self) {
         self.scientific.toggle_panel(false);
     }
-    pub fn show(&mut self, page: Page, ui: &mut Ui, palette: Palette) {
+    /// Draws `page`. With `typing`, the page also reads the keyboard.
+    pub fn show(&mut self, page: Page, ui: &mut Ui, palette: Palette, typing: bool) {
         match page {
-            Page::Scientific => self.scientific.show(ui, palette),
-            Page::Programmer => self.programmer.show(ui, palette),
-            Page::Graphing => self.graph.show(ui, palette),
+            Page::Scientific => self.scientific.show(ui, palette, typing),
+            Page::Programmer => self.programmer.show(ui, palette, typing),
+            Page::Graphing => self.graph.show(ui, palette, typing),
             Page::Date => self.dates.show(ui, palette),
-            Page::Convert(kind) => self.converter.show(kind, ui, palette),
+            Page::Convert(kind) => self.converter.show(kind, ui, palette, typing),
             Page::Standard | Page::Settings => unreachable!(),
         }
     }
@@ -169,6 +175,14 @@ impl Converter {
 /// a value, in English for translation.
 fn error_message(error: EvalError) -> &'static str {
     CalcError::from(error).english()
+}
+
+/// The angle unit saved as `name`, if it is one.
+fn saved_angle(name: &str) -> Option<rustcalc::Angle> {
+    use rustcalc::Angle::{Degrees, Gradians, Radians};
+    [Degrees, Radians, Gradians]
+        .into_iter()
+        .find(|angle| angle.title() == name)
 }
 
 /// A graph axis number, written as Standard writes numbers.

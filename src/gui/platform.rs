@@ -1,5 +1,5 @@
-//! The app icon, the Windows font files, and the rounded corners of the
-//! window on Windows 11.
+//! The app icon, the local time, the Windows font files, and the rounded
+//! corners of the window on Windows 11.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -37,6 +37,70 @@ pub(crate) fn round_corners(creation: &eframe::CreationContext<'_>) {
             }
         }
     }
+}
+
+/// The local date and time at `time`.
+#[cfg(windows)]
+pub(crate) fn local_time(time: std::time::SystemTime) -> Option<jiff::civil::DateTime> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+    #[link(name = "kernel32.dll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn FileTimeToSystemTime(file_time: *const u64, system_time: *mut SystemTime) -> i32;
+        fn SystemTimeToTzSpecificLocalTime(
+            time_zone: *const std::ffi::c_void,
+            universal: *const SystemTime,
+            local: *mut SystemTime,
+        ) -> i32;
+    }
+    // FILETIME counts 100 ns from 1601, which is this long before 1970.
+    const UNIX_EPOCH: u64 = 116_444_736_000_000_000;
+    let since = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let ticks = UNIX_EPOCH.checked_add(u64::try_from(since.as_nanos() / 100).ok()?)?;
+    let (mut universal, mut local) = (SystemTime::default(), SystemTime::default());
+    // SAFETY: each pointer refers to a live value of the size Windows expects,
+    // and a null time zone means the current one.
+    let converted = unsafe {
+        FileTimeToSystemTime(&ticks, &mut universal) != 0
+            && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &universal, &mut local) != 0
+    };
+    if !converted {
+        return None;
+    }
+    let part = |value: u16| i8::try_from(value).ok();
+    jiff::civil::DateTime::new(
+        i16::try_from(local.year).ok()?,
+        part(local.month)?,
+        part(local.day)?,
+        part(local.hour)?,
+        part(local.minute)?,
+        part(local.second)?,
+        0,
+    )
+    .ok()
+}
+
+/// The date and time at `time` in UTC, where the app only runs for tests.
+#[cfg(not(windows))]
+pub(crate) fn local_time(time: std::time::SystemTime) -> Option<jiff::civil::DateTime> {
+    let timestamp = jiff::Timestamp::try_from(time).ok()?;
+    Some(jiff::tz::Offset::UTC.to_datetime(timestamp))
+}
+
+/// Today's date where the user is.
+pub(crate) fn today() -> jiff::civil::Date {
+    local_time(std::time::SystemTime::now())
+        .map_or(jiff::civil::date(2000, 1, 1), |time| time.date())
 }
 
 /// The contents of a font file in the Windows font folder, kept for the rest
@@ -125,4 +189,18 @@ fn map_file(path: &std::path::Path) -> Option<&'static [u8]> {
     std::fs::read(path)
         .ok()
         .map(|data| &*Box::leak(data.into_boxed_slice()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_time_is_within_a_day_of_utc() {
+        let now = std::time::SystemTime::now();
+        let local = local_time(now).unwrap();
+        let utc = jiff::tz::Offset::UTC.to_datetime(jiff::Timestamp::try_from(now).unwrap());
+        let offset = local.duration_since(utc).as_secs().abs();
+        assert!(offset <= 14 * 3600, "{local} against {utc}");
+    }
 }

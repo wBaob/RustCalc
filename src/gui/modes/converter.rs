@@ -2,7 +2,8 @@
 
 use super::Converter;
 use super::currency::CurrencyData;
-use crate::locale::tr;
+use super::currency_names;
+use crate::locale::{russian, tr};
 use crate::{Palette, Tone, caption, control, font, grid_cell, label, rect, semibold};
 use bigdecimal::BigDecimal as D;
 use eframe::egui::{self, Align2, Key, Rect, Ui, Vec2};
@@ -35,7 +36,7 @@ impl Default for Conversion {
 }
 
 impl Conversion {
-    pub(super) fn show(&mut self, kind: Converter, ui: &mut Ui, palette: Palette) {
+    pub(super) fn show(&mut self, kind: Converter, ui: &mut Ui, palette: Palette, typing: bool) {
         if self.kind != kind {
             self.kind = kind;
             self.reverse = false;
@@ -62,26 +63,30 @@ impl Conversion {
             }
         }
         let bounds = ui.max_rect();
-        let focus = ui.memory(|m| m.focused().is_some());
-        self.keyboard(ui, focus);
+        // Typing in the currency search box isn't an amount.
+        if typing && !ui.ctx().text_edit_focused() {
+            self.keyboard(ui);
+        }
 
         let left = bounds.left() + 12.;
         let top = bounds.top();
         let money = kind == Converter::Currency;
-        let names: Vec<_> = if money {
+        // Each choice's name and what else the search box finds it by.
+        let names: Vec<(&str, &str)> = if money {
             self.currency
                 .rows
                 .iter()
                 .map(|r| {
-                    if r.label.is_empty() {
-                        r.quote.as_str()
+                    let name = if r.label.is_empty() {
+                        currency_names::name(&r.quote, russian()).unwrap_or(&r.quote)
                     } else {
-                        r.label.as_str()
-                    }
+                        tr(&r.label)
+                    };
+                    (name, r.quote.as_str())
                 })
                 .collect()
         } else {
-            kind.units().iter().map(|u| u.name).collect()
+            kind.units().iter().map(|u| (tr(u.name), "")).collect()
         };
         for i in 0..2 {
             combo(
@@ -99,6 +104,7 @@ impl Conversion {
                     &mut self.target
                 },
                 &names,
+                money,
             );
         }
         let (a, b) = if self.reverse {
@@ -133,16 +139,11 @@ impl Conversion {
                     .rows
                     .get(if i == 0 { self.source } else { self.target });
                 let code = row.map_or("", |r| r.quote.as_str());
-                let symbol = match code {
-                    _ if row.is_some_and(|r| !r.symbol.is_empty()) => row.unwrap().symbol.as_str(),
-                    "USD" => "$",
-                    "KZT" => "₸",
-                    "EUR" => "€",
-                    "RUB" => "₽",
-                    "GBP" => "£",
-                    "JPY" => "¥",
-                    _ => code,
-                };
+                let symbol = row
+                    .map(|r| r.symbol.as_str())
+                    .filter(|symbol| !symbol.is_empty())
+                    .or_else(|| currency_names::symbol(code))
+                    .unwrap_or(code);
                 label(
                     ui,
                     rect(left, y + 4., 27., 52.),
@@ -282,6 +283,13 @@ impl Conversion {
             "Updating rates…".to_owned()
         } else if self.currency.error {
             "Couldn't update rates".to_owned()
+        } else if self.currency.offline {
+            let date = self.currency.rate_date(self.source, self.target);
+            format!(
+                "{} {}",
+                tr("Offline. Rates as of"),
+                date.unwrap_or_default()
+            )
         } else {
             self.currency
                 .rate_date(self.source, self.target)
@@ -339,7 +347,7 @@ impl Conversion {
     }
 
     /// Typed digits, paste and copy.
-    fn keyboard(&mut self, ui: &Ui, focus: bool) {
+    fn keyboard(&mut self, ui: &Ui) {
         for event in ui.input(|i| i.events.clone()) {
             match event {
                 egui::Event::Text(text) if text.len() == 1 => self.edit(&text),
@@ -353,14 +361,16 @@ impl Conversion {
                     pressed: true,
                     ..
                 } => self.edit("CE"),
-                egui::Event::Paste(text)
-                    if text.trim().replace(',', ".").parse::<D>().is_ok_and(|v| {
-                        v.fractional_digit_count().unsigned_abs() < 512 && v.digits() < 512
-                    }) =>
-                {
-                    self.input = text.trim().replace(',', ".");
+                egui::Event::Paste(text) => {
+                    if let Some(value) = format::pasted_number(&text, russian())
+                        && value.digits() < 512
+                        && format::magnitude(&value).abs() < 512
+                    {
+                        self.input = value.to_plain_string();
+                        self.replace = false;
+                    }
                 }
-                egui::Event::Copy if !focus => ui.ctx().copy_text(crate::decimal(&self.input)),
+                egui::Event::Copy => ui.ctx().copy_text(crate::decimal(&self.input)),
                 _ => {}
             }
         }
@@ -408,26 +418,65 @@ impl Conversion {
     }
 }
 
-/// A unit or currency name in the display language.
-fn unit_name(n: &str) -> &str {
-    tr(match n {
-        "USD" => "United States - Dollar",
-        "KZT" => "Kazakhstan - Tenge",
-        "EUR" => "Euro Area - Euro",
-        "RUB" => "Russia - Ruble",
-        _ => n,
-    })
-}
-fn combo(ui: &mut Ui, bounds: Rect, id: &str, index: &mut usize, names: &[&str]) {
+/// The list of units or currencies. With `search`, a box at the top narrows
+/// the list by name or code.
+fn combo(
+    ui: &mut Ui,
+    bounds: Rect,
+    id: &str,
+    index: &mut usize,
+    names: &[(&str, &str)],
+    search: bool,
+) {
     ui.scope_builder(egui::UiBuilder::new().max_rect(bounds), |ui| {
         ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-        egui::ComboBox::from_id_salt(id)
-            .selected_text(unit_name(names.get(*index).copied().unwrap_or("Currency")))
-            .width(1.)
-            .show_ui(ui, |ui| {
-                for (i, name) in names.iter().enumerate() {
-                    ui.selectable_value(index, i, unit_name(name));
+        let selected = names.get(*index).map_or(tr("Currency"), |&(name, _)| name);
+        let wanted = ui.scope_id().with((id, "search"));
+        let open = ui.scope_id().with((id, "open"));
+        let mut combo = egui::ComboBox::from_id_salt(id)
+            .selected_text(selected)
+            .width(1.);
+        if search {
+            // A click in the search box keeps the list open.
+            combo = combo
+                .height(260.)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        }
+        let shown = combo.show_ui(ui, |ui| {
+            let mut text = ui
+                .data(|d| d.get_temp::<String>(wanted))
+                .unwrap_or_default();
+            if search {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut text)
+                        .hint_text(tr("Search"))
+                        .desired_width(230.),
+                );
+                if !ui.data(|d| d.get_temp::<bool>(open)).unwrap_or(false) {
+                    field.request_focus();
                 }
-            });
+                ui.data_mut(|d| d.insert_temp(wanted, text.clone()));
+            }
+            let text = text.trim().to_lowercase();
+            for (i, (name, code)) in names.iter().enumerate() {
+                if !text.is_empty()
+                    && !name.to_lowercase().contains(&text)
+                    && !code.to_lowercase().contains(&text)
+                {
+                    continue;
+                }
+                if ui.selectable_value(index, i, *name).clicked() && search {
+                    ui.close();
+                }
+            }
+        });
+        let is_open = shown.inner.is_some();
+        ui.data_mut(|d| {
+            d.insert_temp(open, is_open);
+            // Each opening starts with the whole list.
+            if !is_open {
+                d.remove::<String>(wanted);
+            }
+        });
     });
 }
