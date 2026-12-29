@@ -2,7 +2,7 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
-## Unreleased
+## [2.10.0](https://github.com/wBaob/RustCalc/releases/tag/v2.10.0)
 
 ### Fixed
 
@@ -21,6 +21,7 @@ Versions below correspond to the original commits and package versions in Cargo.
 - Zoom graphs with Ctrl+wheel and a pinch.
 - Remember the window position and the units of each converter.
 - Keep Scientific history and memory beside the keys in a wide window, with a larger result.
+- Show history and memory entries right aligned, with long results broken between digits.
 - In the CLI, note how `1,000` was read in English, accept `hex`, `oct` and `bin` in any case and after `a =`, and add `--licenses`.
 - Show the licenses of built-in libraries in Settings and include them in the ZIP.
 
