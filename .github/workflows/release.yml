@@ -10,8 +10,9 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# Only the job that publishes the release may write to the repository.
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -20,14 +21,19 @@ jobs:
   release:
     name: Build and publish (Windows)
     runs-on: windows-latest
-    env:
-      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+    permissions:
+      contents: write
+      # For the record of which run built each file.
+      id-token: write
+      attestations: write
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
       - name: Check the version
         id: version
         env:
@@ -56,33 +62,6 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: cargo test --locked --features gui
       - run: cargo build --locked --release --features gui --bins
-      # Signing runs once the SIGNPATH_API_TOKEN secret and the SIGNPATH_*
-      # variables are set up, as docs/publishing.md describes. Until then the
-      # release carries unsigned executables, as before.
-      - name: Collect the executables to sign
-        if: env.SIGNPATH_API_TOKEN != ''
-        run: mkdir unsigned && cp target/release/calculator-gui.exe target/release/calculator.exe unsigned/
-      - name: Upload the executables to sign
-        id: unsigned
-        if: env.SIGNPATH_API_TOKEN != ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: unsigned
-          path: unsigned/*.exe
-      - name: Sign with SignPath
-        if: env.SIGNPATH_API_TOKEN != ''
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: signed
-      - name: Use the signed executables
-        if: env.SIGNPATH_API_TOKEN != ''
-        run: cp signed/calculator-gui.exe signed/calculator.exe target/release/
       # The release lists only what people download: the app, the command-line
       # calculator, a ZIP with both, and checksums. The app and the CLI keep
       # the same names in every release, so /releases/latest/download/RustCalc.exe
@@ -92,9 +71,10 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist package/RustCalc
-          cp target/release/calculator-gui.exe dist/RustCalc.exe
-          cp target/release/calculator.exe dist/RustCalc-CLI.exe
+          cp target/release/rustcalc-gui.exe dist/RustCalc.exe
+          cp target/release/rustcalc-cli.exe dist/RustCalc-CLI.exe
           cp dist/RustCalc.exe dist/RustCalc-CLI.exe README.md LICENSE package/RustCalc/
+          cp -r licenses package/RustCalc/
           (cd package && 7z a -tzip "../dist/RustCalc-$VERSION.zip" RustCalc > /dev/null)
           hash="$(sha256sum "dist/RustCalc-$VERSION.zip" | cut -d' ' -f1)"
           packaging/manifests.sh "$VERSION" "$hash" manifests
@@ -113,6 +93,12 @@ jobs:
           sed "s/{version}/$VERSION/g" packaging/download.md > notes.md
           printf '\n## Changes\n' >> notes.md
           cat changes.md >> notes.md
+      # Lets anyone check that a downloaded file was built here, with
+      # gh attestation verify RustCalc.exe --repo wBaob/RustCalc
+      - name: Attest the files
+        uses: actions/attest-build-provenance@ATTEST_SHA # v4
+        with:
+          subject-path: dist/*
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -121,7 +107,7 @@ jobs:
       # The winget and Scoop manifests stay with the workflow run instead of
       # the release's file list. The Scoop job reads them from here.
       - name: Keep the package manifests
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-manifests
           path: manifests
@@ -157,11 +143,11 @@ jobs:
     env:
       SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: env.SCOOP_BUCKET_TOKEN != ''
         with:
           name: package-manifests
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: env.SCOOP_BUCKET_TOKEN != ''
         with:
           repository: wBaob/scoop-bucket
