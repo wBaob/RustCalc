@@ -9,18 +9,18 @@ repository = "https://github.com/wBaob/RustCalc"
 readme = "README.md"
 keywords = ["calculator", "decimal", "graphing", "egui", "windows"]
 categories = ["mathematics", "command-line-utilities", "gui"]
-default-run = "calculator"
+default-run = "rustcalc-cli"
 
 [lib]
 name = "rustcalc"
 path = "src/lib.rs"
 
 [[bin]]
-name = "calculator"
+name = "rustcalc-cli"
 path = "src/main.rs"
 
 [[bin]]
-name = "calculator-gui"
+name = "rustcalc-gui"
 path = "src/gui/main.rs"
 required-features = ["gui"]
 

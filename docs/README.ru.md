@@ -48,12 +48,12 @@
 Установите Rust 1.95 или новее. Для Windows GNU добавьте в PATH каталог с `as.exe` и `dlltool.exe` из MinGW-w64. Графическое приложение предназначено для Windows, но собирается и на Linux, чтобы там можно было запускать его тесты без окна. GitHub Actions проверяет форматирование, Clippy и тесты на Linux и Windows при каждом push и pull request, а раз в неделю проверяет зависимости на известные уязвимости. В Windows `build.rs` добавляет в исполняемые файлы значок и сведения о версии.
 
 ```sh
-cargo run --locked --features gui --bin calculator-gui
+cargo run --locked --features gui --bin rustcalc-gui
 cargo test --locked --features gui
-cargo build --locked --release --features gui --bin calculator-gui
+cargo build --locked --release --features gui --bin rustcalc-gui
 ```
 
-Cargo создаст файл `target/release/calculator-gui.exe`.
+Cargo создаст файл `target/release/rustcalc-gui.exe`.
 
 Чтобы выпустить новую версию, укажите её в `Cargo.toml` и замените раздел `Unreleased` в `CHANGELOG.md` на эту версию. Когда это окажется в `main`, откройте на GitHub **Actions → Release → Run workflow** и запустите его на `main` или отправьте тег, например `v2.7.1`. Рабочий процесс выпуска соберёт, проверит и опубликует исполняемые файлы и создаст тег, если его ещё нет. Не создавайте выпуск на странице Releases: тогда рабочий процесс не сможет его опубликовать.
 
