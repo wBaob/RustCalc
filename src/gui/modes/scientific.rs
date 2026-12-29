@@ -389,18 +389,14 @@ impl Scientific {
         let mut selected = None;
         if memory {
             for value in &self.memory {
-                if ui.button(number(value)).clicked() {
+                if crate::entry(ui, None, &number(value), 18.0) {
                     selected = Some(value.clone());
                 }
             }
         } else {
             for (expression, value) in self.history.iter().rev() {
-                let label = format!(
-                    "{} = {}",
-                    crate::localized(&tidy(expression)),
-                    number(value)
-                );
-                if ui.button(label).clicked() {
+                let expression = format!("{} =", crate::localized(&tidy(expression)));
+                if crate::entry(ui, Some(&expression), &number(value), 16.0) {
                     selected = Some(value.clone());
                 }
             }

@@ -586,38 +586,20 @@ impl App {
                             Panel::History => {
                                 for (index, item) in self.standard.history.iter().enumerate().rev()
                                 {
-                                    let title = format!(
-                                        "{}\n{}",
-                                        localized(&item.expression),
-                                        group_number(&rustcalc::format::standard(&item.result))
-                                    );
-                                    if ui
-                                        .add_sized(
-                                            [ui.available_width(), 52.0],
-                                            egui::Button::new(RichText::new(title).size(18.0))
-                                                .frame(false),
-                                        )
-                                        .clicked()
-                                    {
+                                    if entry(
+                                        ui,
+                                        Some(&localized(&item.expression)),
+                                        &group_number(&rustcalc::format::standard(&item.result)),
+                                        18.0,
+                                    ) {
                                         selected = Some(index);
                                     }
                                 }
                             }
                             Panel::Memory => {
                                 for (index, item) in self.standard.memory_items().enumerate() {
-                                    if ui
-                                        .add_sized(
-                                            [ui.available_width(), 43.0],
-                                            egui::Button::new(
-                                                RichText::new(group_number(
-                                                    &rustcalc::format::standard(&item),
-                                                ))
-                                                .size(23.0),
-                                            )
-                                            .frame(false),
-                                        )
-                                        .clicked()
-                                    {
+                                    let value = group_number(&rustcalc::format::standard(&item));
+                                    if entry(ui, None, &value, 23.0) {
                                         selected = Some(index);
                                     }
                                 }
