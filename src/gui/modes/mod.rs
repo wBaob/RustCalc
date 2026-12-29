@@ -33,6 +33,7 @@ impl Modes {
         self.scientific.save(saved);
         self.programmer.save(saved);
         self.graph.save(saved);
+        self.converter.save(saved);
         saved.equations = self
             .graph
             .equations()
@@ -47,6 +48,7 @@ impl Modes {
         self.programmer.restore(saved);
         self.graph.restore(saved);
         self.graph.set_equations(&saved.equations);
+        self.converter.restore(saved);
     }
 
     pub fn release_graph_samples(&mut self) {
@@ -59,6 +61,17 @@ impl Modes {
 
     pub fn toggle_history(&mut self) {
         self.scientific.toggle_panel(false);
+    }
+    /// Scientific's history or memory, for the panel beside it.
+    pub fn scientific_list(&mut self, ui: &mut Ui, memory: bool) {
+        self.scientific.list(ui, memory);
+    }
+    pub fn clear_scientific(&mut self, memory: bool) {
+        self.scientific.clear(memory);
+    }
+    /// The panel that Scientific asked to see, `true` for memory.
+    pub fn take_scientific_panel(&mut self) -> Option<bool> {
+        self.scientific.take_panel()
     }
     /// Draws `page`. With `typing`, the page also reads the keyboard.
     pub fn show(&mut self, page: Page, ui: &mut Ui, palette: Palette, typing: bool) {

@@ -73,8 +73,8 @@ impl Scientific {
         }
         let area = rect(left, top + 18.0, width - 11., 42.0);
         if let Some(display) = self.shown_result() {
-            let size =
-                ((width - 18.) / (display.chars().count().max(1) as f32 * 0.59)).clamp(10.0, 24.0);
+            let size = ((width - 18.) / (display.chars().count().max(1) as f32 * 0.59))
+                .clamp(10.0, largest_text(width));
             label(
                 ui,
                 area,
@@ -294,8 +294,8 @@ impl Scientific {
             crate::decimal(&full)
         };
         // Long expressions stay readable and scroll instead of shrinking on.
-        let size =
-            ((area.width() - 7.) / (text.chars().count().max(1) as f32 * 0.59)).clamp(16.0, 24.0);
+        let size = ((area.width() - 7.) / (text.chars().count().max(1) as f32 * 0.59))
+            .clamp(16.0, largest_text(area.width()));
         let galley = ui
             .painter()
             .layout_no_wrap(text.clone(), semibold(size), palette.ink);
@@ -368,51 +368,68 @@ impl Scientific {
             egui::ScrollArea::vertical()
                 .max_height(keypad.height() - 36.0)
                 .show(ui, |ui| {
-                    let mut selected = None;
-                    if memory {
-                        for value in &self.memory {
-                            let label = crate::group_number(&rustcalc::format::scientific(value));
-                            if ui.button(label).clicked() {
-                                selected = Some(value.clone());
-                            }
-                        }
-                    } else {
-                        for (expression, value) in self.history.iter().rev() {
-                            let label = format!(
-                                "{} = {}",
-                                crate::localized(&tidy(expression)),
-                                crate::group_number(&rustcalc::format::scientific(value))
-                            );
-                            if ui.button(label).clicked() {
-                                selected = Some(value.clone());
-                            }
-                        }
-                    }
-                    if (memory && self.memory.is_empty()) || (!memory && self.history.is_empty()) {
-                        ui.label(tr(if memory {
-                            "There's nothing saved in memory."
-                        } else {
-                            "There's no history yet."
-                        }));
-                    }
-                    if let Some(value) = selected {
-                        self.load(value);
+                    if self.list(ui, memory) {
                         self.panel = None;
                     }
                 });
             ui.horizontal(|ui| {
                 if ui.button(tr("Clear")).clicked() {
-                    if memory {
-                        self.memory.clear();
-                    } else {
-                        self.history.clear();
-                    }
+                    self.clear(memory);
                 }
                 if ui.button(tr("Close")).clicked() {
                     self.panel = None;
                 }
             });
         });
+    }
+
+    /// The entries of memory or history. A click loads one and returns true.
+    pub(crate) fn list(&mut self, ui: &mut Ui, memory: bool) -> bool {
+        let number = |v: &D| crate::group_number(&rustcalc::format::scientific(v));
+        let mut selected = None;
+        if memory {
+            for value in &self.memory {
+                if ui.button(number(value)).clicked() {
+                    selected = Some(value.clone());
+                }
+            }
+        } else {
+            for (expression, value) in self.history.iter().rev() {
+                let label = format!(
+                    "{} = {}",
+                    crate::localized(&tidy(expression)),
+                    number(value)
+                );
+                if ui.button(label).clicked() {
+                    selected = Some(value.clone());
+                }
+            }
+        }
+        if (memory && self.memory.is_empty()) || (!memory && self.history.is_empty()) {
+            ui.label(tr(if memory {
+                "There's nothing saved in memory."
+            } else {
+                "There's no history yet."
+            }));
+        }
+        let loaded = selected.is_some();
+        if let Some(value) = selected {
+            self.load(value);
+        }
+        loaded
+    }
+
+    pub(crate) fn clear(&mut self, memory: bool) {
+        if memory {
+            self.memory.clear();
+        } else {
+            self.history.clear();
+        }
+    }
+
+    /// Closes the panel over the keys and returns which one it was.
+    pub(crate) fn take_panel(&mut self) -> Option<bool> {
+        self.panel.take()
     }
 
     /// Typed keys, shortcuts, paste and copy.
@@ -636,7 +653,8 @@ impl Scientific {
             let token = self.expression.rsplit(separators).next().unwrap_or("");
             // The number may go on after the cursor.
             let after = |c: char| c.is_ascii_digit() || c == '.' || (c == ',' && russian());
-            let following = &self.tail[..self.tail.len() - self.tail.trim_start_matches(after).len()];
+            let following =
+                &self.tail[..self.tail.len() - self.tail.trim_start_matches(after).len()];
             let number = format!("{token}{following}");
             if number.contains('.') || (russian() && number.contains(',')) {
                 return;
@@ -842,6 +860,11 @@ impl Scientific {
 /// Whether a character can be part of an expression.
 fn in_expression(c: char) -> bool {
     c.is_ascii_alphanumeric() || c.is_whitespace() || "_+-*/%^()!.,;²³π√∛−×÷·".contains(c)
+}
+
+/// The size of the big line's text, larger in a wide window.
+fn largest_text(width: f32) -> f32 {
+    if width >= 480.0 { 34.0 } else { 24.0 }
 }
 
 /// Longest expression that typing builds. Results used again can be longer.
@@ -1110,7 +1133,10 @@ mod tests {
             c.move_cursor(Key::ArrowLeft);
         }
         c.command("√x");
-        assert_eq!((c.expression.as_str(), c.tail.as_str()), ("(sqrt(12)", "*34)"));
+        assert_eq!(
+            (c.expression.as_str(), c.tail.as_str()),
+            ("(sqrt(12)", "*34)")
+        );
         c.calculate();
         assert!(shown(&c).starts_with("117.77"), "{}", shown(&c));
         let mut c = typed("1.5");

@@ -39,6 +39,66 @@ pub(crate) fn round_corners(creation: &eframe::CreationContext<'_>) {
     }
 }
 
+/// Moves a window whose title bar is on no screen, as after unplugging the
+/// monitor it was on, to the primary one.
+pub(crate) fn keep_on_screen(creation: &eframe::CreationContext<'_>) {
+    let _ = creation;
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        #[repr(C)]
+        struct Point {
+            x: i32,
+            y: i32,
+        }
+        #[repr(C)]
+        #[derive(Default)]
+        struct Bounds {
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+        }
+        #[link(name = "user32.dll", kind = "raw-dylib")]
+        unsafe extern "system" {
+            fn GetWindowRect(hwnd: isize, bounds: *mut Bounds) -> i32;
+            fn MonitorFromPoint(point: Point, flags: u32) -> isize;
+            fn SetWindowPos(
+                hwnd: isize,
+                after: isize,
+                x: i32,
+                y: i32,
+                width: i32,
+                height: i32,
+                flags: u32,
+            ) -> i32;
+        }
+        const SWP_NOSIZE: u32 = 1;
+        const SWP_NOZORDER: u32 = 4;
+        if let Ok(handle) = creation.window_handle()
+            && let RawWindowHandle::Win32(win) = handle.as_raw()
+        {
+            let hwnd = win.hwnd.get();
+            let mut bounds = Bounds::default();
+            // SAFETY: the handle is this window's, and `bounds` is a live
+            // RECT for Windows to fill.
+            unsafe {
+                if GetWindowRect(hwnd, &mut bounds) == 0 {
+                    return;
+                }
+                let title_bar = Point {
+                    x: bounds.left.midpoint(bounds.right),
+                    y: bounds.top + 16,
+                };
+                // With flags 0, no monitor at the point gives 0.
+                if MonitorFromPoint(title_bar, 0) == 0 {
+                    SetWindowPos(hwnd, 0, 100, 100, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+                }
+            }
+        }
+    }
+}
+
 /// The local date and time at `time`.
 #[cfg(windows)]
 pub(crate) fn local_time(time: std::time::SystemTime) -> Option<jiff::civil::DateTime> {

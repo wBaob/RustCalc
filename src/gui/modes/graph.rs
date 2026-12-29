@@ -524,9 +524,11 @@ impl Graph {
                 equation.clear();
                 0
             }
-            "⌫" if selection.is_empty() => {
-                replace_chars(equation, selection.start.saturating_sub(1)..selection.end, "")
-            }
+            "⌫" if selection.is_empty() => replace_chars(
+                equation,
+                selection.start.saturating_sub(1)..selection.end,
+                "",
+            ),
             "⌫" => replace_chars(equation, selection, ""),
             _ if equation.len() < 512 => replace_chars(equation, selection, &key_text(key)),
             _ => return,

@@ -100,6 +100,8 @@ pub(crate) struct App {
     applied_theme: Option<bool>,
     /// The window's size when it was last neither pinned nor maximized.
     window: Option<Vec2>,
+    /// Where the window was when it was last neither pinned nor maximized.
+    position: Option<Pos2>,
     /// Where the scroll bar of the navigation menu moved its list to.
     menu_scroll: Option<f32>,
     /// Whether the window had the keyboard in the last frame.
@@ -137,6 +139,8 @@ impl App {
         app.standard
             .restore_memory(saved.standard_memory.iter().filter_map(number));
         app.modes.restore(saved);
+        app.window = saved.window.map(|[width, height]| Vec2::new(width, height));
+        app.position = saved.position.map(|[x, y]| Pos2::new(x, y));
         app.page = Page::from_key(&saved.page);
         app
     }
@@ -150,6 +154,7 @@ impl App {
             }
             .into(),
             window: self.window.map(|size| [size.x, size.y]),
+            position: self.position.map(|corner| [corner.x, corner.y]),
             page: if self.page == Page::Settings {
                 self.previous_page.key().into()
             } else {
@@ -366,6 +371,7 @@ impl App {
         }
 
         if self.page == Page::Scientific
+            && !docked
             && control(
                 ui,
                 rect(right - 43., top + 5., 38., 40.),
@@ -377,8 +383,9 @@ impl App {
             self.modes.toggle_history();
         }
         if self.page == Page::Standard {
+            // Pinned, the right side shows the numbers.
             let pin_x = if self.pinned {
-                right - 43.0
+                left + 4.0
             } else {
                 left + if russian() { 149.0 } else { 137.0 }
             };
@@ -429,10 +436,17 @@ impl App {
         };
         let memory_height = if self.pinned { 0.0 } else { 32.0 };
         let lhs = bounds.left() + 4.0;
+        // Room for the button that leaves the pinned view.
+        let exit = if self.pinned { 40.0 } else { 0.0 };
         let equation = localized(self.standard.equation());
         label(
             ui,
-            rect(lhs, display_top - 15.0, bounds.width() - 18.0, 22.0),
+            rect(
+                lhs + exit,
+                display_top - 15.0,
+                bounds.width() - 18.0 - exit,
+                22.0,
+            ),
             &equation,
             font(14.0),
             palette.secondary,
@@ -442,11 +456,16 @@ impl App {
             Some(error) => tr(error.english()).to_owned(),
             None => group_number(&self.standard.display()),
         };
-        let display_width = bounds.width() - 20.0;
+        let display_width = bounds.width() - 20.0 - exit;
         let display_height = (keypad_top - memory_height - display_top - 1.0).max(25.0);
         let display_size = (display_width / (display.chars().count().max(1) as f32 * 0.56))
             .clamp(17.0, if self.pinned { 31.0 } else { 46.0 });
-        let display_box = rect(lhs + 3.0, display_top - 5.0, display_width, display_height);
+        let display_box = rect(
+            lhs + 3.0 + exit,
+            display_top - 5.0,
+            display_width,
+            display_height,
+        );
         label(
             ui,
             display_box,
@@ -555,6 +574,9 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_width(list_rect.width() - 12.0);
                         match panel {
+                            _ if self.page == Page::Scientific => {
+                                self.modes.scientific_list(ui, panel == Panel::Memory);
+                            }
                             Panel::History if self.standard.history.is_empty() => {
                                 ui.label(tr("There's no history yet."));
                             }
@@ -625,7 +647,9 @@ impl App {
             Tone::Clear,
             palette,
         ) {
-            if panel == Panel::History {
+            if self.page == Page::Scientific {
+                self.modes.clear_scientific(panel == Panel::Memory);
+            } else if panel == Panel::History {
                 self.standard.history.clear();
             } else {
                 self.standard.press(Action::MemoryClear);
@@ -1080,15 +1104,17 @@ impl App {
         }
         let palette = Palette::new(dark);
         if !self.pinned {
-            let (size, maximized) = ctx.input(|i| {
-                let viewport = i.viewport();
-                (
-                    viewport.inner_rect.map(|r| r.size()),
-                    viewport.maximized == Some(true),
-                )
-            });
-            if !maximized && size.is_some() {
-                self.window = size;
+            let viewport = ctx.input(|i| i.viewport().clone());
+            // A minimized window reports a place far off the screen.
+            let normal = viewport.maximized != Some(true) && viewport.minimized != Some(true);
+            if let Some(inner) = viewport.inner_rect.filter(|_| normal) {
+                self.window = Some(inner.size());
+            }
+            if let Some(outer) = viewport
+                .outer_rect
+                .filter(|r| normal && r.min.x > -30_000.0)
+            {
+                self.position = Some(outer.min);
             }
         }
         self.keyboard(ctx);
@@ -1111,23 +1137,22 @@ impl App {
                     self.title_bar(ui, bounds, palette);
                     bounds.min.y += 32.0;
                 }
-                let docked = self.page == Page::Standard && bounds.width() >= 620.0 && !self.pinned;
+                // A wide window keeps history and memory beside the keys.
+                let docked = matches!(self.page, Page::Standard | Page::Scientific)
+                    && bounds.width() >= 620.0
+                    && !self.pinned;
+                let split = if docked {
+                    bounds.right() - (bounds.width() * 0.35).max(250.0)
+                } else {
+                    bounds.right()
+                };
+                let side = Rect::from_min_max(Pos2::new(split, bounds.top() + 5.0), bounds.max);
                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
                 if self.page == Page::Standard {
-                    let split = if docked {
-                        bounds.right() - (bounds.width() * 0.35).max(250.0)
-                    } else {
-                        bounds.right()
-                    };
                     let calc = Rect::from_min_max(bounds.min, Pos2::new(split, bounds.bottom()));
                     self.standard(ui, calc, palette, self.panel.is_some() && !docked);
                     if docked {
-                        self.panel(
-                            ui,
-                            Rect::from_min_max(Pos2::new(split, bounds.top() + 5.0), bounds.max),
-                            palette,
-                            true,
-                        );
+                        self.panel(ui, side, palette, true);
                     } else if self.panel.is_some() {
                         self.panel(
                             ui,
@@ -1141,7 +1166,8 @@ impl App {
                     }
                     self.header(ui, calc, palette, docked);
                 } else {
-                    let content = bounds.shrink2(Vec2::new(
+                    let calc = Rect::from_min_max(bounds.min, Pos2::new(split, bounds.bottom()));
+                    let content = calc.shrink2(Vec2::new(
                         if self.page == Page::Graphing { 0. } else { 4. },
                         0.0,
                     ));
@@ -1165,7 +1191,19 @@ impl App {
                             self.modes.show(self.page, ui, palette, typing);
                         }
                     });
-                    self.header(ui, bounds, palette, false);
+                    if docked {
+                        // M⌄ and Ctrl+H choose the tab instead.
+                        if let Some(memory) = self.modes.take_scientific_panel() {
+                            self.panel = Some(if memory {
+                                Panel::Memory
+                            } else {
+                                Panel::History
+                            });
+                        }
+                        ui.visuals_mut().override_text_color = Some(palette.ink);
+                        self.panel(ui, side, palette, true);
+                    }
+                    self.header(ui, calc, palette, docked);
                 }
                 self.menu(ctx, bounds, palette);
             });
@@ -1268,7 +1306,11 @@ pub(crate) fn run() -> eframe::Result {
         .map(|[width, height]| Vec2::new(width, height))
         .filter(|size| size.x.is_finite() && size.y.is_finite())
         .map_or(INIT_SIZE, |size| size.clamp(INIT_SIZE, Vec2::splat(8000.0)));
-    let options = eframe::NativeOptions {
+    let position = saved
+        .position
+        .map(|[x, y]| Pos2::new(x, y))
+        .filter(|corner| corner.x.is_finite() && corner.y.is_finite());
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_decorations(false)
             .with_title("RustCalc")
@@ -1282,11 +1324,15 @@ pub(crate) fn run() -> eframe::Result {
             }),
         ..Default::default()
     };
+    if let Some(position) = position {
+        options.viewport = options.viewport.with_position(position);
+    }
     eframe::run_native(
         "RustCalc",
         options,
         Box::new(move |creation| {
             crate::platform::round_corners(creation);
+            crate::platform::keep_on_screen(creation);
             crate::fonts::configure_fonts(&creation.egui_ctx);
             Ok(Box::new(App::restored(&saved)))
         }),

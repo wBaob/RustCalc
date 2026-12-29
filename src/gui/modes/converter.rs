@@ -9,6 +9,7 @@ use bigdecimal::BigDecimal as D;
 use eframe::egui::{self, Align2, Key, Rect, Ui, Vec2};
 use rustcalc::format;
 use rustcalc::units::Category;
+use std::collections::BTreeMap;
 
 pub(super) struct Conversion {
     kind: Converter,
@@ -17,6 +18,8 @@ pub(super) struct Conversion {
     target: usize,
     reverse: bool,
     replace: bool,
+    /// The units last chosen in each converter, by their saved names.
+    chosen: BTreeMap<String, (String, String)>,
     pub(super) currency: CurrencyData,
 }
 
@@ -30,36 +33,92 @@ impl Default for Conversion {
             target,
             reverse: false,
             replace: false,
+            chosen: BTreeMap::new(),
             currency: CurrencyData::default(),
         }
     }
 }
 
 impl Conversion {
+    pub(super) fn save(&self, saved: &mut crate::state::Saved) {
+        saved.converter_units.clone_from(&self.chosen);
+        if let Some(choice) = self.choice() {
+            saved
+                .converter_units
+                .insert(self.kind.title().into(), choice);
+        }
+    }
+
+    pub(super) fn restore(&mut self, saved: &crate::state::Saved) {
+        self.chosen.clone_from(&saved.converter_units);
+        self.recall();
+    }
+
+    /// The names that unit `index` of the open converter is saved under.
+    fn unit_name(&self, index: usize) -> Option<&str> {
+        if self.kind == Converter::Currency {
+            self.currency.rows.get(index).map(|r| r.quote.as_str())
+        } else {
+            self.kind.units().get(index).map(|u| u.name)
+        }
+    }
+
+    /// The chosen units, once there is a list to choose from.
+    fn choice(&self) -> Option<(String, String)> {
+        Some((
+            self.unit_name(self.source)?.to_owned(),
+            self.unit_name(self.target)?.to_owned(),
+        ))
+    }
+
+    /// Chooses the units with these names, keeping any that no longer exist.
+    fn pick(&mut self, (source, target): &(String, String)) {
+        let count = if self.kind == Converter::Currency {
+            self.currency.rows.len()
+        } else {
+            self.kind.units().len()
+        };
+        let find = |name: &str| (0..count).find(|&i| self.unit_name(i) == Some(name));
+        let (source, target) = (find(source), find(target));
+        self.source = source.unwrap_or(self.source.min(count.saturating_sub(1)));
+        self.target = target.unwrap_or(self.target.min(count.saturating_sub(1)));
+    }
+
+    /// Returns to the units last chosen in the open converter.
+    fn recall(&mut self) {
+        if let Some(choice) = self.chosen.get(self.kind.title()).cloned()
+            && (self.kind != Converter::Currency || !self.currency.rows.is_empty())
+        {
+            self.pick(&choice);
+        }
+    }
+
     pub(super) fn show(&mut self, kind: Converter, ui: &mut Ui, palette: Palette, typing: bool) {
         if self.kind != kind {
+            if let Some(choice) = self.choice() {
+                self.chosen.insert(self.kind.title().into(), choice);
+            }
             self.kind = kind;
             self.reverse = false;
             self.replace = false;
             self.input = "0".into();
             (self.source, self.target) = kind.default_units();
+            self.recall();
         }
         if kind == Converter::Currency && !self.currency.started {
             self.currency.refresh(ui.ctx());
         }
         if kind == Converter::Currency {
-            let prior = [self.source, self.target]
-                .map(|i| self.currency.rows.get(i).map(|r| r.quote.clone()));
+            // New rates may list the currencies in another order, and saved
+            // ones wait for the first list.
+            let prior = self
+                .choice()
+                .or_else(|| self.chosen.get(kind.title()).cloned());
             self.currency.poll();
-            for (index, code) in [&mut self.source, &mut self.target].into_iter().zip(prior) {
-                if let Some(code) = code {
-                    *index = self
-                        .currency
-                        .rows
-                        .iter()
-                        .position(|r| r.quote == code)
-                        .unwrap_or(0);
-                }
+            if let Some(prior) = prior
+                && !self.currency.rows.is_empty()
+            {
+                self.pick(&prior);
             }
         }
         let bounds = ui.max_rect();
@@ -479,4 +538,46 @@ fn combo(
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembers_the_units_of_each_converter() {
+        let mut saved = crate::state::Saved::default();
+        saved
+            .converter_units
+            .insert("Length".into(), ("Miles".into(), "Kilometers".into()));
+        saved
+            .converter_units
+            .insert("Currency".into(), ("EUR".into(), "KZT".into()));
+        saved
+            .converter_units
+            .insert("Area".into(), ("Gone".into(), "Acres".into()));
+        let mut conversion = Conversion::default();
+        conversion.restore(&saved);
+        let chosen = |c: &Conversion| c.choice().unwrap();
+        assert_eq!(chosen(&conversion), ("Miles".into(), "Kilometers".into()));
+
+        // Currencies wait for their list, and saving keeps them until then.
+        conversion.kind = Converter::Currency;
+        conversion.recall();
+        let mut stored = crate::state::Saved::default();
+        conversion.save(&mut stored);
+        assert_eq!(stored.converter_units, saved.converter_units);
+
+        conversion.kind = Converter::Area;
+        (conversion.source, conversion.target) = Converter::Area.default_units();
+        let unchanged = chosen(&conversion).0;
+        conversion.recall();
+        assert_eq!(chosen(&conversion), (unchanged, "Acres".into()));
+        conversion.save(&mut stored);
+        assert_eq!(stored.converter_units["Area"], chosen(&conversion));
+        assert_eq!(
+            stored.converter_units["Length"],
+            saved.converter_units["Length"]
+        );
+    }
 }
