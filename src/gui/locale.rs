@@ -327,6 +327,7 @@ pub fn tr(text: &str) -> &str {
         "Could not save the theme" => "Не удалось сохранить тему",
         "UI assets © Microsoft Corporation." => "Ресурсы интерфейса © Microsoft.",
         "Send feedback" => "Отправить отзыв",
+        "Third-party licenses" => "Лицензии сторонних библиотек",
         "To learn how you can contribute to RustCalc, check out the project on " => {
             "Узнайте, как принять участие в разработке RustCalc, на "
         }

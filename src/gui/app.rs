@@ -936,6 +936,7 @@ impl App {
                     "../../licenses/NOTICE-MICROSOFT-CALCULATOR.txt"
                 ));
             });
+            ui.collapsing(tr("Third-party licenses"), third_party_licenses);
         }
         ui.add_space(17.);
         let link = if ui.visuals().dark_mode {
@@ -1295,6 +1296,27 @@ pub(crate) fn keypad() -> [(Face<'static>, Action, Tone); 24] {
         (caption(".", "Decimal separator", 18.0), Decimal, Number),
         (glyph("\u{e94e}", "Equals", 14.0), Equals, Accent),
     ]
+}
+
+/// The libraries built into the app and, folded away one by one, their
+/// license texts.
+fn third_party_licenses(ui: &mut Ui) {
+    let mut sections = rustcalc::THIRD_PARTY_LICENSES.split(rustcalc::LICENSE_RULE);
+    ui.label(sections.next().unwrap_or_default());
+    for (index, section) in sections.enumerate() {
+        // A section opens with the names of the libraries that share a text.
+        let (names, text) = section.split_once('\n').unwrap_or((section, ""));
+        let mut title: Vec<&str> = names.split(", ").take(3).collect();
+        if names.split(", ").count() > title.len() {
+            title.push("…");
+        }
+        egui::CollapsingHeader::new(title.join(", "))
+            .id_salt(("license", index))
+            .show(ui, |ui| {
+                ui.label(names);
+                ui.label(text);
+            });
+    }
 }
 
 /// Opens the calculator window and runs it until it closes.

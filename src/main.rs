@@ -27,6 +27,7 @@ const HELP_RU: &str = "\
   --deg, --rad, --grad  единица углов (по умолчанию градусы)
   --digits N            показывать N значащих цифр, от 1 до 32
   --lang ru|en          язык сообщений
+  --licenses            лицензии
   -h, --help            эта справка
   -V, --version         версия";
 
@@ -49,6 +50,7 @@ Usage: rustcalc-cli [options] [expression]
   --deg, --rad, --grad  angle unit (degrees by default)
   --digits N            show N significant digits, from 1 to 32
   --lang en|ru          language of messages
+  --licenses            the licenses
   -h, --help            this help
   -V, --version         version";
 
@@ -509,6 +511,7 @@ impl Session {
 enum Request {
     Help,
     Version,
+    Licenses,
     /// Evaluate the expression, or read lines from standard input when empty.
     Run(String),
 }
@@ -556,6 +559,7 @@ fn parse_arguments(
             }
             "-h" | "--help" => return Ok(Request::Help),
             "-V" | "--version" => return Ok(Request::Version),
+            "--licenses" => return Ok(Request::Licenses),
             "--deg" => options.angle = Angle::Degrees,
             "--rad" => options.angle = Angle::Radians,
             "--grad" => options.angle = Angle::Gradians,
@@ -669,6 +673,17 @@ fn run() -> io::Result<bool> {
         }
         Request::Version => {
             writeln!(stdout, "RustCalc {}", env!("CARGO_PKG_VERSION"))?;
+            return Ok(true);
+        }
+        Request::Licenses => {
+            for text in [
+                include_str!("../LICENSE"),
+                include_str!("../licenses/NOTICE-MICROSOFT-CALCULATOR.txt"),
+                include_str!("../licenses/LICENSE-MICROSOFT-CALCULATOR"),
+                rustcalc::THIRD_PARTY_LICENSES,
+            ] {
+                writeln!(stdout, "{text}")?;
+            }
             return Ok(true);
         }
         Request::Run(expression) => expression,

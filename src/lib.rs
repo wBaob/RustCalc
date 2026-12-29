@@ -11,6 +11,12 @@ pub mod programmer;
 pub mod standard;
 pub mod units;
 
+/// The licenses of the libraries built into the programs, in sections that
+/// [`LICENSE_RULE`] separates. `packaging/third-party-licenses.py` writes it.
+pub const THIRD_PARTY_LICENSES: &str = include_str!("../licenses/THIRD-PARTY.txt");
+pub const LICENSE_RULE: &str =
+    "\n========================================================================\n";
+
 /// Why a keypad calculation has no value, in the words Windows Calculator
 /// shows. The desktop app translates [`CalcError::english`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,5 +77,17 @@ impl Angle {
             Self::Radians => "RAD",
             Self::Gradians => "GRAD",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn third_party_licenses_split_into_sections() {
+        let sections: Vec<&str> = THIRD_PARTY_LICENSES.split(LICENSE_RULE).collect();
+        assert!(sections.len() > 10);
+        assert!(sections[0].contains("\nbigdecimal: "));
     }
 }
