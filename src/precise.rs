@@ -120,53 +120,16 @@ static E: LazyLock<D> = LazyLock::new(|| {
         .parse()
         .unwrap()
 });
-static INV_PI: LazyLock<D> = LazyLock::new(|| D::from(1) / &*PI_DECIMAL);
 static LN2: LazyLock<D> = LazyLock::new(|| {
     "0.69314718055994530941723212145817656807550013436025525412068000949"
         .parse()
         .unwrap()
 });
-// Compute floor(x*y/B²) without constructing a 256-bit intermediate.
-// Callers bound both the high limbs and the sum of the cross products.
-fn product<const B: u128>(x: u128, y: u128) -> u128 {
-    let (u, v) = (x / B, x % B);
-    let (w, t) = (y / B, y % B);
-    u * w + (u * t + v * w + v * t / B) / B
-}
 /// Evaluates the functions that need more than the exact decimal arithmetic.
 /// Results too large or too small to keep are out of range; values outside a
 /// function's domain are undefined.
 fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalError> {
     use EvalError::Undefined;
-    // In the central interval each Taylor term stays below 4. Split
-    // the product into base-10^18 limbs to avoid overflowing u128.
-    if matches!(name, "sinh" | "cosh")
-        && a.abs() <= 2
-        && (a.is_zero() || a.abs() >= D::new(1.into(), 1))
-    {
-        const B: u128 = 1_000_000_000_000_000_000;
-        let n = a
-            .abs()
-            .with_scale(36)
-            .into_bigint_and_exponent()
-            .0
-            .to_u128()
-            .ok_or(Undefined)?;
-        let square = product::<B>(n, n);
-        let odd = name == "sinh";
-        let mut term = if odd { n } else { B * B };
-        let mut sum = term;
-        for i in 1..=40 {
-            let k = 2 * i + u128::from(odd);
-            term = product::<B>(term, square) / (k * (k - 1));
-            if term == 0 {
-                break;
-            }
-            sum += term;
-        }
-        let value = D::new(sum.into(), 36);
-        return Ok(if odd && a < &D::zero() { -value } else { value });
-    }
     // Rational sine values at exact multiples of 30 degrees.
     if matches!(name, "asin" | "acos") {
         let twice = a * 2i32;
@@ -192,58 +155,6 @@ fn extended(name: &str, a: &D, b: Option<&D>, angle: Angle) -> Result<D, EvalErr
         && let Some(n) = a.to_u64().filter(|n| n.is_power_of_two() && *a == *n)
     {
         return Ok(&*LN2 * n.trailing_zeros());
-    }
-    // Evaluate the arcsine series where its terms decay geometrically.
-    if name == "asin" && a.abs() <= D::new(5.into(), 1) && a.abs() >= D::new(1.into(), 2) {
-        const B: u128 = 10u128.pow(19);
-        let mut term = a
-            .abs()
-            .with_scale(38)
-            .into_bigint_and_exponent()
-            .0
-            .to_u128()
-            .ok_or(Undefined)?;
-        let square = product::<B>(term, term);
-        let mut sum = term;
-        for n in 1..=80u128 {
-            let k = 2 * n - 1;
-            let den = (k + 1) * (k + 2);
-            let value = product::<B>(term, square);
-            term = (value / den) * (k * k) + (value % den) * (k * k) / den;
-            if term == 0 {
-                break;
-            }
-            sum += term;
-        }
-        let v = D::new(sum.into(), 38);
-        let v = if a < &D::zero() { -v } else { v };
-        return Ok(match angle {
-            Angle::Radians => v,
-            Angle::Degrees => v * 180 * &*INV_PI,
-            Angle::Gradians => v * 200 * &*INV_PI,
-        });
-    }
-    // ln(x) = 2 atanh((x-1)/(x+1)). Reduce the ratio before summing.
-    if name == "ln" && *a >= 1 && *a <= 16 && a - D::from(1) > D::new(1.into(), 8) {
-        let mut reduced = a.clone();
-        let mut shift = 0i32;
-        while reduced > D::new(15.into(), 1) {
-            reduced *= D::new(5.into(), 1);
-            shift += 1;
-        }
-        let scale = BigInt::from(10).pow(48);
-        let x = reduced.with_scale(48).into_bigint_and_exponent().0;
-        let mut power = (&x - &scale) * &scale / (&x + &scale);
-        let square = &power * &power / &scale;
-        let mut sum = power.clone();
-        for n in 1..=42i32 {
-            power = power * &square / &scale;
-            if power.is_zero() {
-                break;
-            }
-            sum += &power / (2 * n + 1);
-        }
-        return Ok(D::new(sum * 2, 48) + &*LN2 * shift);
     }
     CACHE.with(|cache| {
         let mut borrow = cache.borrow_mut();
@@ -1032,6 +943,25 @@ pub const MAX_FACTORIAL: u32 = 1000;
 mod tests {
     use super::*;
     use crate::format::{scientific as display, scientific_digits as display_digits};
+    /// Every value here carries the full precision, so functions that look at
+    /// which side of a whole number it lies on see the right side.
+    #[test]
+    fn rounds_to_whole_numbers_after_logarithms_and_hyperbolics() {
+        for (input, expected) in [
+            ("floor(exp(ln(3)))", "3"),
+            ("floor(e^ln(5))", "5"),
+            ("e^ln(5)-5", "0"),
+            ("frac(exp(ln(3)))", "0"),
+            ("floor(sinh(asinh(2)))", "2"),
+            ("floor(cosh(acosh(3)))", "3"),
+            ("floor(sin(asin(0.3))*10)", "3"),
+            ("floor(exp(ln(12.5))*2)", "25"),
+        ] {
+            let value = compute(input, Angle::Radians).unwrap();
+            assert_eq!(display(&value), expected, "{input}");
+        }
+    }
+
     #[test]
     fn checks_functions_against_100_digit_references() {
         for (input, expected) in [
