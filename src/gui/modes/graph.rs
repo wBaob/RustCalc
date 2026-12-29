@@ -428,43 +428,11 @@ impl Graph {
                 next = Some(key);
             }
         }
-        if let Some(key) = next {
-            let eq = &mut self.equations[self.active];
-            match key {
-                "2nd" => self.second = !self.second,
-                "C" => eq.clear(),
-                "⌫" => {
-                    eq.pop();
-                }
-                "Enter" => self.editing = false,
-                _ if key.len() > 1
-                    && key.is_ascii()
-                    && !matches!(key, "1/x" | "log" | "ln" | "|x|")
-                    && eq.len() < 512 =>
-                {
-                    eq.push_str(key);
-                    eq.push('(');
-                }
-                _ if eq.len() < 512 => eq.push_str(match key {
-                    "x²" => "²",
-                    "x³" => "³",
-                    "√x" => "sqrt(",
-                    "∛x" => "cbrt(",
-                    "1/x" => "1/(",
-                    "|x|" => "abs(",
-                    "xʸ" => "^",
-                    "ʸ√x" => "root(",
-                    "10ˣ" => "10^(",
-                    "2ˣ" => "2^(",
-                    "eˣ" => "exp(",
-                    "logᵧ" => "logbase(",
-                    "±" => "-",
-                    "log" => "log(",
-                    "ln" => "ln(",
-                    _ => key,
-                }),
-                _ => {}
-            }
+        match next {
+            Some("2nd") => self.second = !self.second,
+            Some("Enter") => self.editing = false,
+            Some(key) => self.type_key(ui.ctx(), key),
+            None => {}
         }
 
         ui.scope_builder(egui::UiBuilder::new().max_rect(entry), |ui| {
@@ -491,6 +459,7 @@ impl Graph {
                             let field = ui.add_sized(
                                 [entry.width() - 75., 44.],
                                 egui::TextEdit::singleline(equation)
+                                    .id(equation_id(i))
                                     .align(egui::Align2::LEFT_CENTER)
                                     .hint_text(tr("Enter an expression"))
                                     .desired_width(entry.width() - 62.0)
@@ -539,29 +508,60 @@ impl Graph {
         });
     }
 
+    /// Enters a keypad key into the active expression where its cursor is, as
+    /// typing would.
+    fn type_key(&mut self, ctx: &egui::Context, key: &str) {
+        let id = equation_id(self.active);
+        let equation = &mut self.equations[self.active];
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let length = equation.chars().count();
+        let selection = state.cursor.char_range().map_or(length..length, |range| {
+            let [start, end] = range.sorted_cursors();
+            start.index.0.min(length)..end.index.0.min(length)
+        });
+        let cursor = match key {
+            "C" => {
+                equation.clear();
+                0
+            }
+            "⌫" if selection.is_empty() => {
+                replace_chars(equation, selection.start.saturating_sub(1)..selection.end, "")
+            }
+            "⌫" => replace_chars(equation, selection, ""),
+            _ if equation.len() < 512 => replace_chars(equation, selection, &key_text(key)),
+            _ => return,
+        };
+        let cursor = egui::text::CCursor::new(egui::text::CharIndex(cursor));
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(cursor)));
+        state.store(ctx, id);
+    }
+
     fn plot(&mut self, ui: &Ui, bounds: Rect, palette: Palette) {
         let response = ui.interact(bounds, ui.scope_id().with("plot"), Sense::click_and_drag());
         let pointer = ui.input(|i| i.pointer.hover_pos());
         if response.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            if scroll != 0.0 {
+            // The wheel arrives as a scroll; a pinch or Ctrl+wheel as a zoom.
+            let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
+            let factor = (-f64::from(scroll) * 0.006).exp() / f64::from(pinch);
+            if factor != 1.0 {
                 // Keep the point under the cursor in place while zooming.
                 let anchor = pointer.unwrap_or(bounds.center()) - bounds.center();
                 let before = self.half_width;
-                self.half_width =
-                    (self.half_width * (-f64::from(scroll) * 0.006).exp()).clamp(0.001, 1.0e7);
-                let shift = (before - self.half_width) * 2.0;
-                self.center[0] += shift * f64::from(anchor.x) / f64::from(bounds.width());
-                self.center[1] -= shift * f64::from(anchor.y) / f64::from(bounds.height());
+                self.zoom(factor);
+                let per_point = (before - self.half_width) * 2.0 / f64::from(bounds.width());
+                self.center[0] += per_point * f64::from(anchor.x);
+                self.center[1] -= per_point * f64::from(anchor.y);
             }
         }
-        let half_height = self.half_width;
-        let scale_y = f64::from(bounds.height()) / (2. * half_height);
+        // One scale for both axes, so that a circle looks round in any window.
         let scale = f64::from(bounds.width()) / (2.0 * self.half_width);
+        let half_height = f64::from(bounds.height()) / (2.0 * scale);
         if response.dragged() {
             let delta = ui.input(|i| i.pointer.delta());
             self.center[0] -= f64::from(delta.x) / scale;
-            self.center[1] += f64::from(delta.y) / scale_y;
+            self.center[1] += f64::from(delta.y) / scale;
         }
         let painter = ui.painter().with_clip_rect(bounds);
         painter.rect_filled(bounds, 3.0, palette.layered);
@@ -569,7 +569,7 @@ impl Graph {
         let point = |x: f64, y: f64| {
             Pos2::new(
                 bounds.center().x + ((x - center[0]) * scale) as f32,
-                bounds.center().y - ((y - center[1]) * scale_y) as f32,
+                bounds.center().y - ((y - center[1]) * scale) as f32,
             )
         };
         let step = 10.0_f64.powf((self.half_width / 4.0).log10().floor());
@@ -613,7 +613,7 @@ impl Graph {
                 );
             }
         }
-        for i in 0..40 {
+        for i in 0..200 {
             let y = (ymin / step).ceil() * step + f64::from(i) * step;
             if y > ymax {
                 break;
@@ -698,7 +698,7 @@ impl Graph {
                     let to_world = |screen: Pos2| {
                         (
                             center[0] + f64::from(screen.x - bounds.center().x) / scale,
-                            center[1] - f64::from(screen.y - bounds.center().y) / scale_y,
+                            center[1] - f64::from(screen.y - bounds.center().y) / scale,
                         )
                     };
                     let values = self.samples.values(i, text, || {
@@ -729,20 +729,12 @@ impl Graph {
             let values = self.samples.values(i, text, || {
                 (0..=samples).map(|count| eval(sample_x(count))).collect()
             });
-            let mut previous: Option<Pos2> = None;
-            for (count, &y) in values.iter().enumerate() {
-                let x = sample_x(count);
-                if y.is_finite() && (y - self.center[1]).abs() < half_height * 5.0 {
-                    let p = point(x, y);
-                    if let Some(before) = previous
-                        && (before.y - p.y).abs() < bounds.height() * 0.7
-                    {
-                        painter.line_segment([before, p], stroke);
-                    }
-                    previous = Some(p);
-                } else {
-                    previous = None;
-                }
+            let points = values.iter().enumerate().map(|(count, &y)| {
+                (y.is_finite() && (y - self.center[1]).abs() < half_height * 5.0)
+                    .then(|| point(sample_x(count), y))
+            });
+            for run in unbroken_runs(points, bounds.height() * 0.7) {
+                painter.line(run, stroke);
             }
             if self.trace
                 && let Some(pointer) = pointer.filter(|p| bounds.contains(*p))
@@ -842,6 +834,33 @@ impl Graph {
     }
 }
 
+/// Splits sampled points into the lines to draw, breaking where a sample has
+/// no value or the curve jumps by `jump` or more, as at a pole.
+///
+/// Each run is drawn as one line: egui rounds a short horizontal segment on its
+/// own to nothing, which hid lines such as `y=3`.
+fn unbroken_runs(points: impl Iterator<Item = Option<Pos2>>, jump: f32) -> Vec<Vec<Pos2>> {
+    let mut runs = Vec::new();
+    let mut run: Vec<Pos2> = Vec::new();
+    for point in points {
+        let joins = match (run.last(), point) {
+            (Some(before), Some(point)) => (before.y - point.y).abs() < jump,
+            _ => false,
+        };
+        if !joins && !run.is_empty() {
+            let finished = std::mem::take(&mut run);
+            if finished.len() > 1 {
+                runs.push(finished);
+            }
+        }
+        run.extend(point);
+    }
+    if run.len() > 1 {
+        runs.push(run);
+    }
+    runs
+}
+
 /// A point as the display language writes one, such as `(1.5, 2)` or
 /// `(1,5; 2)`.
 fn coordinates(x: f64, y: f64) -> String {
@@ -896,6 +915,48 @@ impl Parsed {
             problem,
         }
     }
+}
+
+fn equation_id(index: usize) -> egui::Id {
+    egui::Id::unique(("graph-equation", index))
+}
+
+/// What a keypad key writes into an expression.
+fn key_text(key: &str) -> Cow<'_, str> {
+    Cow::Borrowed(match key {
+        "x²" => "²",
+        "x³" => "³",
+        "√x" => "sqrt(",
+        "∛x" => "cbrt(",
+        "1/x" => "1/(",
+        "|x|" => "abs(",
+        "xʸ" => "^",
+        "ʸ√x" => "root(",
+        "10ˣ" => "10^(",
+        "2ˣ" => "2^(",
+        "eˣ" => "exp(",
+        "logᵧ" => "logbase(",
+        "±" => "-",
+        "log" => "log(",
+        "ln" => "ln(",
+        // Other words are function names.
+        _ if key.len() > 1 && key.is_ascii() => return Cow::Owned(format!("{key}(")),
+        _ => key,
+    })
+}
+
+/// Replaces the characters in `range` with `text` and returns the character
+/// position after it.
+fn replace_chars(target: &mut String, range: std::ops::Range<usize>, text: &str) -> usize {
+    let byte = |at: usize| {
+        target
+            .char_indices()
+            .nth(at)
+            .map_or(target.len(), |(index, _)| index)
+    };
+    let bytes = byte(range.start)..byte(range.end);
+    target.replace_range(bytes, text);
+    range.start + text.chars().count()
 }
 
 /// The parsed form of equation `index`, parsing it again only when it
@@ -1529,6 +1590,74 @@ mod tests {
             Parsed::new(" ", Angle::Radians).shape,
             Shape::Empty
         ));
+    }
+
+    #[test]
+    fn draws_flat_stretches_as_one_line() {
+        let point = |x: f32, y: f32| Some(Pos2::new(x, y));
+        let runs = unbroken_runs(
+            [
+                point(0., 3.),
+                point(1., 3.),
+                point(2., 3.),
+                None,
+                point(4., 3.),
+                point(5., 900.),
+                point(6., 900.),
+            ]
+            .into_iter(),
+            100.,
+        );
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].len(), 3);
+        assert_eq!(runs[1], [Pos2::new(5., 900.), Pos2::new(6., 900.)]);
+
+        // A constant reaches the screen as one line across the plot.
+        let ctx = egui::Context::default();
+        crate::fonts::configure_fonts(&ctx);
+        let mut graph = Graph::default();
+        graph.set_equations(&["y=3".into()]);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320., 500.))),
+                ..Default::default()
+            },
+            |ui| graph.show(ui, Palette::new(true), false),
+        );
+        output.textures_delta.clear();
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::Path(path) if path.points.len() > 180
+        )));
+    }
+
+    #[test]
+    fn keypad_keys_write_at_the_cursor() {
+        let mut text = "x+1".to_owned();
+        assert_eq!(replace_chars(&mut text, 1..1, &key_text("x²")), 2);
+        assert_eq!(text, "x²+1");
+        assert_eq!(replace_chars(&mut text, 3..4, &key_text("sin")), 7);
+        assert_eq!(text, "x²+sin(");
+        assert_eq!(replace_chars(&mut text, 1..2, ""), 1);
+        assert_eq!(text, "x+sin(");
+
+        let ctx = egui::Context::default();
+        let mut graph = Graph::default();
+        graph.set_equations(&["y=2".into()]);
+        for key in ["x", "⌫", "x", "+", "1"] {
+            graph.type_key(&ctx, key);
+        }
+        assert_eq!(graph.equations(), ["y=2x+1"]);
+        let mut state = egui::widgets::text_edit::TextEditState::default();
+        let start = egui::text::CCursor::new(egui::text::CharIndex(2));
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(start)));
+        state.store(&ctx, equation_id(0));
+        for key in ["sin", "⌫", "3"] {
+            graph.type_key(&ctx, key);
+        }
+        assert_eq!(graph.equations(), ["y=sin32x+1"]);
     }
 
     #[test]
