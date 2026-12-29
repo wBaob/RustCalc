@@ -4,7 +4,7 @@
 
 A calculator for Windows written in Rust, modeled on Windows Calculator, with a desktop app and a separate command-line calculator.
 
-**Version:** 2.8.0 · **Desktop:** Windows x64
+**Version:** 2.9.0 · **Desktop:** Windows x64
 
 ## Download
 
