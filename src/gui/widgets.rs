@@ -230,13 +230,19 @@ pub(crate) fn label(
 /// An entry of history or memory: right aligned, with the expression, if any,
 /// above the value. Returns whether it was clicked.
 pub(crate) fn entry(ui: &mut Ui, expression: Option<&str>, value: &str, size: f32) -> bool {
-    let color = ui.visuals().text_color();
+    // The value in full strength over a dimmer expression.
+    let color = ui.visuals().strong_text_color();
     let width = ui.available_width();
     let galleys: Vec<_> = expression
         .map(|text| (text, false))
         .into_iter()
         .chain([(value, true)])
         .map(|(text, number)| {
+            let color = if number {
+                color
+            } else {
+                color.gamma_multiply(0.7)
+            };
             let mut job = LayoutJob::simple(text.to_owned(), font(size), color, width - 12.0);
             // A long number breaks between any two digits, not at its point.
             job.wrap.break_anywhere = number;
