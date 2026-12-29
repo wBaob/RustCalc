@@ -2,6 +2,11 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
+## Unreleased
+
+- Name the release files after RustCalc: `RustCalc.exe` for the app, `RustCalc-CLI.exe` for the command-line calculator and `RustCalc-VERSION.zip` for both, and start the release notes with a short guide to them in Russian and English. The download link is now `releases/latest/download/RustCalc.exe`.
+- Keep the winget and Scoop manifests with the workflow run instead of the release's file list, and fix the paths in them: the programs sit in a `RustCalc` folder inside the ZIP.
+
 ## [2.8.0](https://github.com/wBaob/RustCalc/releases/tag/v2.8.0)
 
 - Show 0 when a sum cancels every digit that rounded operands carried, instead of the rounding error: `(1/3)*3 - 1` and `√2² − 2` in Scientific, the CLI and Graphing, and 1 ÷ 3 × 3 − 1 in Standard, gave −1e-100. Sums of exact numbers keep every digit.

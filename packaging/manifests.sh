@@ -8,7 +8,7 @@ version="$1"
 hash="$2"
 out="$3"
 repo="https://github.com/wBaob/RustCalc"
-zip="RustCalc-$version-windows-x64.zip"
+zip="RustCalc-$version.zip"
 url="$repo/releases/download/v$version/$zip"
 mkdir -p "$out/winget"
 
@@ -24,17 +24,18 @@ cat > "$out/rustcalc.json" <<JSON
             "hash": "$hash"
         }
     },
+    "extract_dir": "RustCalc",
     "bin": [
-        ["calculator.exe", "rustcalc"]
+        ["RustCalc-CLI.exe", "rustcalc"]
     ],
     "shortcuts": [
-        ["calculator-gui.exe", "RustCalc"]
+        ["RustCalc.exe", "RustCalc"]
     ],
     "checkver": "github",
     "autoupdate": {
         "architecture": {
             "64bit": {
-                "url": "$repo/releases/download/v\$version/RustCalc-\$version-windows-x64.zip"
+                "url": "$repo/releases/download/v\$version/RustCalc-\$version.zip"
             }
         }
     }
@@ -56,9 +57,9 @@ PackageVersion: $version
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
-  - RelativeFilePath: calculator-gui.exe
+  - RelativeFilePath: RustCalc\\RustCalc.exe
     PortableCommandAlias: rustcalc-gui
-  - RelativeFilePath: calculator.exe
+  - RelativeFilePath: RustCalc\\RustCalc-CLI.exe
     PortableCommandAlias: rustcalc
 Installers:
   - Architecture: x64
