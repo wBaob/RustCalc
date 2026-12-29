@@ -34,7 +34,7 @@ If the window comes back every time:
 1. Take the program out of the ZIP first. Started from inside the ZIP, it is a new file on each launch.
 2. Right-click the file, open **Properties**, tick **Unblock** and press **OK**. For a ZIP, do this before extracting it.
 
-From version 2.10.0, each release file has a build record that the [GitHub CLI](https://cli.github.com/) can check: `gh attestation verify RustCalc.exe --repo wBaob/RustCalc`.
+Each file of a release after 2.9.0 has a build record that the [GitHub CLI](https://cli.github.com/) can check: `gh attestation verify RustCalc.exe --repo wBaob/RustCalc`.
 
 ## Language
 
