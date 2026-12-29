@@ -245,6 +245,20 @@ mod tests {
     }
 
     #[test]
+    fn russian_unit_names_start_with_a_capital() {
+        crate::Language::Russian.activate();
+        for unit in Converter::ALL.iter().flat_map(|kind| kind.units()) {
+            let name = crate::locale::tr(unit.name);
+            assert!(
+                name.starts_with(char::is_uppercase),
+                "{}: {name}",
+                unit.name
+            );
+        }
+        crate::Language::System.activate();
+    }
+
+    #[test]
     fn every_converter_page_has_its_units() {
         for &kind in Converter::ALL {
             let (a, b) = kind.default_units();
