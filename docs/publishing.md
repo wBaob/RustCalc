@@ -1,25 +1,6 @@
-# Signing and package managers
+# Package managers
 
-The release workflow can sign the executables and publish each new version to winget and Scoop. Each part starts working once its secret is set, and is skipped until then. These steps are for the repository owner: they create accounts, accept terms and open pull requests under the owner's name.
-
-## Code signing with SignPath (free for open source)
-
-Unsigned executables make Windows SmartScreen warn that the publisher is unknown. SignPath Foundation signs open-source projects for free with its own certificate.
-
-1. Apply for the free open-source plan at [signpath.org](https://signpath.org) with the repository link. They check the license (MIT) and the project.
-2. Once accepted, in the SignPath web app:
-   - Add the predefined **GitHub.com** trusted build system and link it to the RustCalc project.
-   - Create an artifact configuration with a ZIP root that holds two portable executables, `calculator-gui.exe` and `calculator.exe`, signed with Authenticode.
-   - Note the organization ID, the project slug and the signing policy slug (usually `release-signing`).
-   - Create a CI user with submitter rights and copy its API token.
-3. In GitHub, **Settings → Secrets and variables → Actions**:
-   - Secret `SIGNPATH_API_TOKEN`: the API token.
-   - Variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG`.
-4. SignPath Foundation asks projects to state on their page that code signing is provided by SignPath.io with a certificate by SignPath Foundation, and to keep a short code signing policy. Add what their acceptance mail asks for to the README.
-
-The next release then waits for SignPath to sign both executables before publishing them. SmartScreen may still warn for the first downloads, until the certificate gains reputation.
-
-A paid alternative is Microsoft's Azure Artifact Signing (formerly Trusted Signing), which needs an Azure subscription and identity validation.
+The release workflow can publish each new version to winget and Scoop. Each part starts working once its secret is set, and is skipped until then. These steps are for the repository owner: they create accounts, accept terms and open pull requests under the owner's name.
 
 ## winget
 

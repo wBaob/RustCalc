@@ -17,16 +17,17 @@ const HELP_RU: &str = "\
 Запятая отделяет дробную часть: 1,5 — это полтора.
 Факториал: 5! или fact(5). min, max, gcd и lcm принимают любое число аргументов.
 Целые числа можно писать как 0x1F, 0o17 и 0b101, а hex(255), oct(…) и bin(…)
-выводят целый результат в другой системе счисления.
+вокруг всей строки выводят целый результат в другой системе счисления.
 Переменные: a = 5, затем a * 2. ans — последний результат.
 Перевод единиц: convert 5 km mi, convert 100 °F to °C или convert 1 ГБ МБ.
 Список единиц: units. Эта справка: help.
 Введите выражение (например, (2 + 3) * 4) или «выход».
 
-Запуск: calculator [параметры] [выражение]
+Запуск: rustcalc-cli [параметры] [выражение]
   --deg, --rad, --grad  единица углов (по умолчанию градусы)
   --digits N            показывать N значащих цифр, от 1 до 32
   --lang ru|en          язык сообщений
+  --licenses            лицензии
   -h, --help            эта справка
   -V, --version         версия";
 
@@ -39,16 +40,17 @@ The multiplication sign can be left out: 2pi, 3(1 + 2). π, √, ² and ³ work 
 A comma is a decimal separator: 1,5 is one and a half.
 Factorial: 5! or fact(5). min, max, gcd and lcm take any number of arguments.
 Integers can be written as 0x1F, 0o17 and 0b101, and hex(255), oct(…) and
-bin(…) write a whole result in another base.
+bin(…) around the whole line write a whole result in another base.
 Variables: a = 5, then a * 2. ans is the last result.
 Unit conversion: convert 5 km mi, convert 100 °F to °C or convert 1 GB MB.
 units lists the units and help shows this text.
 Enter an expression such as (2 + 3) * 4, or exit.
 
-Usage: calculator [options] [expression]
+Usage: rustcalc-cli [options] [expression]
   --deg, --rad, --grad  angle unit (degrees by default)
   --digits N            show N significant digits, from 1 to 32
   --lang en|ru          language of messages
+  --licenses            the licenses
   -h, --help            this help
   -V, --version         version";
 
@@ -122,6 +124,8 @@ enum Failure {
     UnknownUnit(String),
     /// `hex`, `oct` or `bin` of a number that is not whole.
     NotWhole(&'static str),
+    /// `hex`, `oct` or `bin` used inside an expression.
+    RadixInside(String),
     /// Two units that measure different things, such as km and kg.
     IncompatibleUnits(String, String),
 }
@@ -152,6 +156,9 @@ impl Failure {
             }
             Self::UnknownUnit(unit) => format!("unknown unit '{unit}'"),
             Self::NotWhole(name) => format!("'{name}' writes only whole numbers"),
+            Self::RadixInside(name) => format!(
+                "'{name}' goes around the whole line, as in {name}(200 + 55), not inside an expression"
+            ),
             Self::IncompatibleUnits(from, to) => {
                 format!("'{from}' and '{to}' measure different things")
             }
@@ -204,6 +211,9 @@ impl Failure {
             }
             Self::UnknownUnit(unit) => format!("Неизвестная единица «{unit}»."),
             Self::NotWhole(name) => format!("«{name}» записывает только целые числа."),
+            Self::RadixInside(name) => format!(
+                "«{name}» пишется вокруг всей строки, например {name}(200 + 55), а не внутри выражения."
+            ),
             Self::IncompatibleUnits(from, to) => {
                 format!("«{from}» и «{to}» измеряют разные величины.")
             }
@@ -333,16 +343,47 @@ struct Session {
     stack: Vec<D>,
 }
 
-/// Splits `hex(expression)`, `oct(…)` or `bin(…)`, which write a whole result
-/// in another base.
+/// The names that write a result in another base, with that base and its
+/// prefix.
+const RADIXES: [(&str, u32, &str); 3] = [("hex", 16, "0x"), ("oct", 8, "0o"), ("bin", 2, "0b")];
+
+/// Splits `hex(expression)`, `oct(…)` or `bin(…)`, in any case, which write a
+/// whole result in another base.
 fn radix_output(line: &str) -> Option<(&'static str, u32, &'static str, &str)> {
     let line = line.trim();
-    [("hex", 16, "0x"), ("oct", 8, "0o"), ("bin", 2, "0b")]
-        .into_iter()
-        .find_map(|(name, radix, prefix)| {
-            let inner = line.strip_prefix(name)?.trim_start().strip_prefix('(')?;
-            let inner = inner.strip_suffix(')')?;
-            Some((name, radix, prefix, inner))
+    RADIXES.into_iter().find_map(|(name, radix, prefix)| {
+        let (head, rest) = line.split_at_checked(name.len())?;
+        if !head.eq_ignore_ascii_case(name) {
+            return None;
+        }
+        let inner = rest.trim_start().strip_prefix('(')?.strip_suffix(')')?;
+        // The last bracket has to close the first one, unlike in
+        // hex(1) + (2).
+        let mut depth = 0usize;
+        for ch in inner.chars() {
+            match ch {
+                '(' => depth += 1,
+                ')' => depth = depth.checked_sub(1)?,
+                _ => {}
+            }
+        }
+        Some((name, radix, prefix, inner))
+    })
+}
+
+/// The first number such as 1,000 that may have been meant as a thousand:
+/// a comma before exactly three digits.
+fn ambiguous_comma(line: &str) -> Option<&str> {
+    line.split(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '.' | ',' | '_')))
+        .find(|word| {
+            word.split_once(',').is_some_and(|(whole, fraction)| {
+                let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+                (1..=3).contains(&whole.len())
+                    && digits(whole)
+                    && !whole.starts_with('0')
+                    && fraction.len() == 3
+                    && digits(fraction)
+            })
         })
 }
 
@@ -370,7 +411,16 @@ impl Session {
             },
             &mut self.stack,
         )
-        .map_err(Failure::Eval)
+        .map_err(|error| match error {
+            EvalError::UnknownFunction(name, _)
+                if RADIXES
+                    .iter()
+                    .any(|(radix, ..)| name.eq_ignore_ascii_case(radix)) =>
+            {
+                Failure::RadixInside(name.to_ascii_lowercase())
+            }
+            error => Failure::Eval(error),
+        })
     }
 
     /// Converts `amount from to`, where the amount may be an expression.
@@ -395,6 +445,27 @@ impl Session {
         Ok(source.convert(&value, target))
     }
 
+    /// Evaluates `hex(…)`, `oct(…)` or `bin(…)` to the value and its text.
+    fn in_radix(&mut self, line: &str, angle: Angle) -> Result<(D, String), Failure> {
+        let (name, radix, prefix, expression) =
+            radix_output(line).ok_or(Failure::Eval(EvalError::InvalidExpression))?;
+        let value = self.evaluate(expression, angle)?;
+        let value = precise::settle(value.clone(), value.fractional_digit_count() > 0);
+        let (whole, scale) = value.normalized().into_bigint_and_exponent();
+        if scale > 0 {
+            return Err(Failure::NotWhole(name));
+        }
+        let whole =
+            whole * bigdecimal::num_bigint::BigInt::from(10).pow(scale.unsigned_abs() as u32);
+        let digits = whole.magnitude().to_str_radix(radix).to_uppercase();
+        let sign = if whole.sign() == bigdecimal::num_bigint::Sign::Minus {
+            "-"
+        } else {
+            ""
+        };
+        Ok((value, format!("{sign}{prefix}{digits}")))
+    }
+
     /// Evaluates one line and returns the text to print.
     fn line(&mut self, line: &str, options: Options) -> Result<String, Failure> {
         let show = |value: &D| rustcalc::format::scientific_digits(value, options.digits);
@@ -407,30 +478,23 @@ impl Session {
             self.answer = Some(value);
             return Ok(text);
         }
-        if let Some((name, radix, prefix, expression)) = radix_output(line) {
-            let value = self.evaluate(expression, options.angle)?;
-            let value = precise::settle(value.clone(), value.fractional_digit_count() > 0);
-            let (whole, scale) = value.normalized().into_bigint_and_exponent();
-            if scale > 0 {
-                return Err(Failure::NotWhole(name));
-            }
-            let whole =
-                whole * bigdecimal::num_bigint::BigInt::from(10).pow(scale.unsigned_abs() as u32);
-            let digits = whole.magnitude().to_str_radix(radix).to_uppercase();
-            let sign = if whole.sign() == bigdecimal::num_bigint::Sign::Minus {
-                "-"
-            } else {
-                ""
-            };
+        if radix_output(line).is_some() {
+            let (value, text) = self.in_radix(line, options.angle)?;
             self.answer = Some(value);
-            return Ok(format!("{sign}{prefix}{digits}"));
+            return Ok(text);
         }
         if let Some((name, expression)) = assignment(line) {
             if matches!(name, "ans" | "pi" | "e") || precise::is_function(name) {
                 return Err(Failure::ReservedName(name.into()));
             }
-            let value = self.evaluate(expression, options.angle)?;
-            let text = format!("{name} = {}", show(&value));
+            let (value, shown) = if radix_output(expression).is_some() {
+                self.in_radix(expression, options.angle)?
+            } else {
+                let value = self.evaluate(expression, options.angle)?;
+                let shown = show(&value);
+                (value, shown)
+            };
+            let text = format!("{name} = {shown}");
             self.variables.insert(name.into(), value.clone());
             self.answer = Some(value);
             return Ok(text);
@@ -447,6 +511,7 @@ impl Session {
 enum Request {
     Help,
     Version,
+    Licenses,
     /// Evaluate the expression, or read lines from standard input when empty.
     Run(String),
 }
@@ -494,6 +559,7 @@ fn parse_arguments(
             }
             "-h" | "--help" => return Ok(Request::Help),
             "-V" | "--version" => return Ok(Request::Version),
+            "--licenses" => return Ok(Request::Licenses),
             "--deg" => options.angle = Angle::Degrees,
             "--rad" => options.angle = Angle::Radians,
             "--grad" => options.angle = Angle::Gradians,
@@ -544,6 +610,17 @@ fn report(
     options: Options,
     stdout: &mut impl Write,
 ) -> io::Result<bool> {
+    // In English 1,000 often means a thousand, so say how it was read.
+    if options.lang == Lang::English
+        && let Some(number) = ambiguous_comma(line)
+    {
+        let read = number.replace(',', ".");
+        let read = read.trim_end_matches('0').trim_end_matches('.');
+        writeln!(
+            io::stderr().lock(),
+            "Note: {number} is read as {read}, because a comma is a decimal separator here."
+        )?;
+    }
     match session.line(line, options) {
         Ok(value) => {
             writeln!(stdout, "{value}")?;
@@ -596,6 +673,17 @@ fn run() -> io::Result<bool> {
         }
         Request::Version => {
             writeln!(stdout, "RustCalc {}", env!("CARGO_PKG_VERSION"))?;
+            return Ok(true);
+        }
+        Request::Licenses => {
+            for text in [
+                include_str!("../LICENSE"),
+                include_str!("../licenses/NOTICE-MICROSOFT-CALCULATOR.txt"),
+                include_str!("../licenses/LICENSE-MICROSOFT-CALCULATOR"),
+                rustcalc::THIRD_PARTY_LICENSES,
+            ] {
+                writeln!(stdout, "{text}")?;
+            }
             return Ok(true);
         }
         Request::Run(expression) => expression,
@@ -754,6 +842,38 @@ mod tests {
         ]);
         let random: D = calculate("rand()").unwrap().parse().unwrap();
         assert!(random >= <D as bigdecimal::Zero>::zero() && random < 1);
+    }
+
+    #[test]
+    fn writes_other_bases_in_any_case_and_into_variables() {
+        assert_values(&[
+            ("HEX(255)", "0xFF"),
+            ("Bin ((2 + 3))", "0b101"),
+            ("a = hex(255)", "a = 0xFF"),
+        ]);
+        for input in [
+            "hex(255) + 1",
+            "hex(1) + (2)",
+            "2 * Oct(8)",
+            "a = 1 + bin(2)",
+        ] {
+            let message = calculate(input).unwrap_err();
+            assert!(message.contains("вокруг всей строки"), "{input}: {message}");
+        }
+    }
+
+    #[test]
+    fn notices_a_comma_that_may_group_thousands() {
+        for (line, found) in [
+            ("1,000 + 1", Some("1,000")),
+            ("2*(12,500)", Some("12,500")),
+            ("root(1,728; 3)", Some("1,728")),
+            ("0,125 + 1,5", None),
+            ("1,0000 + 1234,567", None),
+            ("a = 3,14", None),
+        ] {
+            assert_eq!(ambiguous_comma(line), found, "{line}");
+        }
     }
 
     #[test]

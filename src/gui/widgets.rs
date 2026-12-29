@@ -1,8 +1,9 @@
 //! Drawing primitives shared by every page: colors, keys and labels.
 
 use crate::locale::{decimal, tr};
+use eframe::egui::text::LayoutJob;
 use eframe::egui::{
-    self, Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo,
+    self, Align, Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo,
 };
 
 #[derive(Clone, Copy)]
@@ -224,6 +225,49 @@ pub(crate) fn label(
     ui.painter()
         .with_clip_rect(bounds)
         .text(align.pos_in_rect(&bounds), align, text, font, color);
+}
+
+/// An entry of history or memory: right aligned, with the expression, if any,
+/// above the value. Returns whether it was clicked.
+pub(crate) fn entry(ui: &mut Ui, expression: Option<&str>, value: &str, size: f32) -> bool {
+    // The value in full strength over a dimmer expression.
+    let color = ui.visuals().strong_text_color();
+    let width = ui.available_width();
+    let galleys: Vec<_> = expression
+        .map(|text| (text, false))
+        .into_iter()
+        .chain([(value, true)])
+        .map(|(text, number)| {
+            let color = if number {
+                color
+            } else {
+                color.gamma_multiply(0.7)
+            };
+            let mut job = LayoutJob::simple(text.to_owned(), font(size), color, width - 12.0);
+            // A long number breaks between any two digits, not at its point.
+            job.wrap.break_anywhere = number;
+            job.halign = Align::RIGHT;
+            ui.painter().layout_job(job)
+        })
+        .collect();
+    let height: f32 = galleys.iter().map(|galley| galley.size().y).sum();
+    let (area, response) = ui.allocate_exact_size(Vec2::new(width, height + 12.0), Sense::click());
+    response.widget_info(|| {
+        let text = expression.map_or_else(|| value.to_owned(), |e| format!("{e}\n{value}"));
+        WidgetInfo::labeled(egui::Role::Button, true, text)
+    });
+    if response.hovered() || response.has_focus() {
+        ui.painter()
+            .rect_filled(area, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let mut top = area.top() + 6.0;
+    for galley in galleys {
+        let height = galley.size().y;
+        ui.painter()
+            .galley(Pos2::new(area.right() - 6.0, top), galley, color);
+        top += height;
+    }
+    response.clicked()
 }
 
 pub(crate) fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {

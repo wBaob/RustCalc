@@ -1,5 +1,5 @@
 //! The Programmer keypad: integer words of 8 to 64 bits in four bases, with
-//! left-to-right evaluation, parentheses and bitwise operators.
+//! operator precedence, parentheses and bitwise operators.
 
 use crate::CalcError;
 
@@ -42,6 +42,24 @@ impl Op {
             Self::LogicalRsh => ">>>",
             Self::Rol => "RoL",
             Self::Ror => "RoR",
+        }
+    }
+
+    /// How tightly the operator binds, in the order Windows Calculator uses:
+    /// OR and XOR, then AND, NAND and NOR, then + and −, then the rest.
+    fn precedence(self) -> u8 {
+        match self {
+            Self::Or | Self::Xor => 0,
+            Self::And | Self::Nand | Self::Nor => 1,
+            Self::Add | Self::Sub => 2,
+            Self::Mul
+            | Self::Div
+            | Self::Mod
+            | Self::Lsh
+            | Self::Rsh
+            | Self::LogicalRsh
+            | Self::Rol
+            | Self::Ror => 3,
         }
     }
 
@@ -100,12 +118,16 @@ pub struct Programmer {
     pub memory: Option<u64>,
     /// The right shift that » uses: arithmetic, logical or rotation.
     pub shift: Op,
-    pending: Option<(u64, Op)>,
+    /// Operations waiting for their right operand, each binding more tightly
+    /// than the one before it.
+    pending: Vec<(u64, Op)>,
     repeat: Option<(u64, Op)>,
     waiting: bool,
     replace: bool,
-    /// The pending operation and equation outside each open parenthesis.
-    stack: Vec<(Option<(u64, Op)>, String)>,
+    /// The pending operations and equation outside each open parenthesis.
+    stack: Vec<(Vec<(u64, Op)>, String)>,
+    /// Whether the display holds a group that `)` just closed.
+    group: bool,
 }
 
 impl Default for Programmer {
@@ -118,11 +140,12 @@ impl Default for Programmer {
             error: None,
             memory: None,
             shift: Op::Rsh,
-            pending: None,
+            pending: Vec::new(),
             repeat: None,
             waiting: false,
             replace: false,
             stack: Vec::new(),
+            group: false,
         }
     }
 }
@@ -136,6 +159,7 @@ impl Programmer {
     /// Flips one bit of the value, as the bit keypad does.
     pub fn toggle_bit(&mut self, bit: u32) {
         self.value ^= 1u64 << bit;
+        self.group = false;
         self.error = None;
         self.waiting = false;
         self.replace = true;
@@ -145,6 +169,7 @@ impl Programmer {
     /// Shows `value`, masked to the word size, as a finished entry.
     pub fn set_value(&mut self, value: u64) {
         self.value = value & mask(self.width);
+        self.group = false;
         self.replace = true;
         self.waiting = false;
         self.error = None;
@@ -163,7 +188,7 @@ impl Programmer {
             }
             Err(CalcError::Overflow) => {
                 self.error = Some(CalcError::Overflow);
-                self.pending = None;
+                self.pending.clear();
                 self.repeat = None;
                 self.stack.clear();
                 self.equation.clear();
@@ -184,7 +209,7 @@ impl Programmer {
         self.width = width;
         self.stack.clear();
         self.set_value(current);
-        self.pending = None;
+        self.pending.clear();
         self.repeat = None;
         self.equation.clear();
     }
@@ -199,16 +224,21 @@ impl Programmer {
                 self.replace = false;
                 self.repeat = None;
             }
-            let max = if self.radix == 10 {
-                mask(self.width) >> 1
-            } else {
-                mask(self.width)
-            };
-            if let Some(value) = self
+            self.group = false;
+            if self.radix == 10 {
+                // Decimal words are signed, and a negated entry grows downwards.
+                let value = i128::from(signed(self.value, self.width));
+                let digit = i128::from(digit);
+                let next = value * 10 + if value < 0 { -digit } else { digit };
+                let max = i128::from(mask(self.width) >> 1);
+                if (-max - 1..=max).contains(&next) {
+                    self.value = next as u64 & mask(self.width);
+                }
+            } else if let Some(value) = self
                 .value
                 .checked_mul(u64::from(self.radix))
                 .and_then(|v| v.checked_add(u64::from(digit)))
-                .filter(|&v| v <= max)
+                .filter(|&v| v <= mask(self.width))
             {
                 self.value = value;
             }
@@ -220,21 +250,65 @@ impl Programmer {
         if self.error.is_some() {
             return;
         }
-        if self.pending.is_some() && !self.waiting {
-            self.equals();
+        // An operator pressed right after another one replaces it.
+        if self.waiting
+            && let Some((left, _)) = self.pending.pop()
+        {
+            self.value = left;
         }
-        if self.error.is_some() {
+        let equation = self.chain(Some(self.value));
+        if !self.reduce(op.precedence()) {
+            self.equation = format!("{}{equation} =", self.outer());
             return;
         }
-        self.pending = Some((self.value, op));
-        self.equation = format!(
-            "{}{} {}",
-            self.outer(),
-            self.value_in(self.radix),
-            op.name()
-        );
+        self.pending.push((self.value, op));
+        self.equation = format!("{}{}", self.outer(), self.chain(None));
+        self.group = false;
         self.waiting = true;
         self.repeat = None;
+    }
+
+    /// The pending operations as written, followed by `right`.
+    fn chain(&self, right: Option<u64>) -> String {
+        let word = |value| number(value, self.radix, self.width);
+        self.pending
+            .iter()
+            .map(|&(left, op)| format!("{} {}", word(left), op.name()))
+            .chain(right.map(word))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Applies the pending operations that bind at least as tightly as
+    /// `precedence` to the value on the display. Returns false on an error.
+    fn reduce(&mut self, precedence: u8) -> bool {
+        while let Some(&(left, op)) = self.pending.last() {
+            if op.precedence() < precedence {
+                break;
+            }
+            self.pending.pop();
+            if !self.apply(left, self.value, op) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Shows `left op right` and keeps it for a repeated `=`.
+    fn apply(&mut self, left: u64, right: u64, op: Op) -> bool {
+        match op.apply(left, right, self.width) {
+            Ok(value) => {
+                self.set_value(value);
+                self.repeat = Some((right, op));
+                true
+            }
+            Err(error) => {
+                self.error = Some(error);
+                self.pending.clear();
+                self.repeat = None;
+                false
+            }
+        }
     }
 
     /// The equation up to the innermost open parenthesis.
@@ -248,29 +322,19 @@ impl Programmer {
         if self.error.is_some() {
             return;
         }
-        let operation = self
-            .pending
-            .take()
-            .map(|(left, op)| (left, self.value, op))
-            .or_else(|| self.repeat.map(|(right, op)| (self.value, right, op)));
-        if let Some((left, right, op)) = operation {
+        if !self.pending.is_empty() {
+            let equation = format!("{}{} =", self.outer(), self.chain(Some(self.value)));
+            self.reduce(0);
+            self.equation = equation;
+        } else if let Some((right, op)) = self.repeat {
             self.equation = format!(
                 "{}{} {} {} =",
                 self.outer(),
-                number(left, self.radix, self.width),
+                number(self.value, self.radix, self.width),
                 op.name(),
                 number(right, self.radix, self.width)
             );
-            match op.apply(left, right, self.width) {
-                Ok(v) => {
-                    self.set_value(v);
-                    self.repeat = Some((right, op));
-                }
-                Err(error) => {
-                    self.error = Some(error);
-                    self.repeat = None;
-                }
-            }
+            self.apply(self.value, right, op);
         }
     }
 
@@ -289,7 +353,9 @@ impl Programmer {
                 }
                 equation.push('(');
                 self.equation.clone_from(&equation);
-                self.stack.push((self.pending.take(), equation));
+                self.stack
+                    .push((std::mem::take(&mut self.pending), equation));
+                self.group = false;
                 self.value = 0;
                 self.waiting = false;
                 self.replace = true;
@@ -297,8 +363,10 @@ impl Programmer {
             }
             ")" => {
                 if !self.stack.is_empty() {
-                    let operand = if self.pending.is_some() {
+                    let operand = if !self.pending.is_empty() {
                         self.equals();
+                        String::new()
+                    } else if self.group {
                         String::new()
                     } else {
                         number(self.value, self.radix, self.width)
@@ -311,6 +379,7 @@ impl Programmer {
                         self.waiting = false;
                         self.replace = true;
                         self.repeat = None;
+                        self.group = true;
                     }
                 }
             }
@@ -327,7 +396,7 @@ impl Programmer {
             "C" => {
                 self.stack.clear();
                 self.set_value(0);
-                self.pending = None;
+                self.pending.clear();
                 self.repeat = None;
                 self.equation.clear();
                 self.replace = false;
@@ -339,6 +408,10 @@ impl Programmer {
                 } else {
                     self.value / u64::from(self.radix)
                 };
+            }
+            // While a decimal number is being typed, only its sign changes.
+            "±" if self.radix == 10 && self.is_entering() && self.error.is_none() => {
+                self.value = self.value.wrapping_neg() & mask(self.width);
             }
             "±" => self.set_value(0u64.wrapping_sub(self.value)),
             "NOT" => self.set_value(!self.value),
@@ -516,6 +589,65 @@ mod tests {
         p.radix = 10;
         p.command("⌫");
         assert_eq!(p.value_in(10), "0");
+    }
+
+    fn press(keys: &str) -> Programmer {
+        let mut p = Programmer::default();
+        for key in keys.split(' ') {
+            match key.chars().next().filter(char::is_ascii_digit) {
+                Some(_) => key.chars().for_each(|digit| p.digit(digit)),
+                None => p.command(key),
+            }
+        }
+        p
+    }
+
+    #[test]
+    fn applies_operator_precedence() {
+        for (keys, value) in [
+            ("2 + 3 × 4 =", 14),
+            ("2 × 3 + 4 =", 10),
+            ("5 ^ 3 =", 6),
+            ("1 | 2 & 3 =", 3),
+            ("6 & 2 + 1 =", 2),
+            ("1 + 2 < 3 =", 17),
+            ("2 + 3 × ( 1 + 1 ) =", 8),
+            ("2 + 3 × 4 = =", 26),
+            ("( 2 + 3 ) =", 5),
+            // A replaced operator keeps what was already worked out.
+            ("2 + 3 × + 1 =", 6),
+            ("2 + 3 + × 4 =", 20),
+        ] {
+            assert_eq!(press(keys).value, value, "{keys}");
+        }
+        assert_eq!(press("2 + 3 ×").equation, "2 + 3 ×");
+        assert_eq!(press("2 + 3 ×").value, 3);
+        assert_eq!(press("2 × 3 +").equation, "6 +");
+        assert_eq!(press("2 + 3 × 4 =").equation, "2 + 3 × 4 =");
+        assert_eq!(press("( ( 1 + 2 ) )").equation, "((1 + 2))");
+        let p = press("1 ÷ 0 + 5");
+        assert_eq!(p.value, 5);
+        assert_eq!(p.error, None);
+        assert_eq!(press("1 ÷ 0 +").error, Some(CalcError::DivideByZero));
+    }
+
+    #[test]
+    fn changes_the_sign_of_a_number_being_typed() {
+        let p = press("1 ± 2");
+        assert_eq!(p.value_in(10), "-12");
+        assert_eq!(press("12 ± ⌫").value_in(10), "-1");
+        assert_eq!(press("12 ± ± 3").value_in(10), "123");
+        // After a result ± starts over, as for any finished value.
+        assert_eq!(press("2 + 3 = ± 7").value_in(10), "7");
+        let mut p = Programmer::default();
+        p.set_width(8);
+        for key in ["1", "2", "±", "8", "9"] {
+            match key.parse::<char>().ok().filter(char::is_ascii_digit) {
+                Some(digit) => p.digit(digit),
+                None => p.command(key),
+            }
+        }
+        assert_eq!(p.value_in(10), "-128");
     }
 
     #[test]

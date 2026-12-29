@@ -9,18 +9,18 @@ repository = "https://github.com/wBaob/RustCalc"
 readme = "README.md"
 keywords = ["calculator", "decimal", "graphing", "egui", "windows"]
 categories = ["mathematics", "command-line-utilities", "gui"]
-default-run = "calculator"
+default-run = "rustcalc-cli"
 
 [lib]
 name = "rustcalc"
 path = "src/lib.rs"
 
 [[bin]]
-name = "calculator"
+name = "rustcalc-cli"
 path = "src/main.rs"
 
 [[bin]]
-name = "calculator-gui"
+name = "rustcalc-gui"
 path = "src/gui/main.rs"
 required-features = ["gui"]
 
@@ -52,7 +52,9 @@ optional = true
 version = "0.38.1"
 optional = true
 default-features = false
-features = ["accesskit", "default_fonts", "glow"]
+# Without egui's own fonts: Windows has the faces the app needs, and embedding
+# copies of others made the executable about 1.4 MB larger.
+features = ["accesskit", "glow"]
 
 [dependencies.image]
 version = "0.25"
@@ -127,4 +129,4 @@ winresource = "0.1"
 version = "0.38.1"
 optional = true
 default-features = false
-features = ["x11", "wayland"]
+features = ["default_fonts", "x11", "wayland"]

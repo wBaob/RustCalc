@@ -2,13 +2,17 @@ use crate::grid_cell;
 use crate::locale::{russian, tr};
 use crate::{Palette, Tone, caption, control, font, glyph, label, rect, semibold};
 use bigdecimal::BigDecimal as D;
-use eframe::egui::{self, Align2, Key, Pos2, Rect, Ui, Vec2};
+use eframe::egui::text::{CCursor, CharIndex};
+use eframe::egui::{self, Align2, Key, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo};
 use rustcalc::standard::HISTORY_LIMIT;
 use rustcalc::{Angle, precise};
 
 #[derive(Default)]
 pub(crate) struct Scientific {
+    /// The expression up to the cursor, which the keys edit.
     expression: String,
+    /// The rest of the expression, after the cursor.
+    tail: String,
     result: Option<Result<D, &'static str>>,
     angle: Angle,
     secondary: bool,
@@ -67,23 +71,21 @@ impl Scientific {
                 Align2::RIGHT_CENTER,
             );
         }
-        let display = match &self.result {
-            Some(Ok(v)) if self.fixed => crate::decimal(&rustcalc::format::exponent(v)),
-            Some(Ok(v)) => crate::decimal(&rustcalc::format::scientific(v)),
-            Some(Err(e)) => tr(e).into(),
-            None if self.expression.is_empty() => "0".into(),
-            None => crate::decimal(&self.expression),
-        };
-        let size =
-            ((width - 18.) / (display.chars().count().max(1) as f32 * 0.59)).clamp(10.0, 24.0);
-        label(
-            ui,
-            rect(left, top + 18.0, width - 11., 42.0),
-            &display,
-            semibold(size),
-            palette.ink,
-            Align2::RIGHT_CENTER,
-        );
+        let area = rect(left, top + 18.0, width - 11., 42.0);
+        if let Some(display) = self.shown_result() {
+            let size = ((width - 18.) / (display.chars().count().max(1) as f32 * 0.59))
+                .clamp(10.0, largest_text(width));
+            label(
+                ui,
+                area,
+                &display,
+                semibold(size),
+                palette.ink,
+                Align2::RIGHT_CENTER,
+            );
+        } else {
+            self.editor(ui, area.with_min_x(left + 9.), palette);
+        }
         for (i, title) in [self.angle.title(), "F-E"].into_iter().enumerate() {
             if control(
                 ui,
@@ -273,6 +275,92 @@ impl Scientific {
         }
     }
 
+    /// A result or error as the big line shows it, with digits grouped.
+    fn shown_result(&self) -> Option<String> {
+        Some(match self.result.as_ref()? {
+            Ok(v) if self.fixed => crate::group_number(&rustcalc::format::exponent(v)),
+            Ok(v) => crate::group_number(&rustcalc::format::scientific(v)),
+            Err(e) => tr(e).into(),
+        })
+    }
+
+    /// The expression being typed. It scrolls to keep the cursor in view, and
+    /// a click moves the cursor.
+    fn editor(&mut self, ui: &mut Ui, area: Rect, palette: Palette) {
+        let full = self.full();
+        let text = if full.is_empty() {
+            "0".to_owned()
+        } else {
+            crate::decimal(&full)
+        };
+        // Long expressions stay readable and scroll instead of shrinking on.
+        let size = ((area.width() - 7.) / (text.chars().count().max(1) as f32 * 0.59))
+            .clamp(16.0, largest_text(area.width()));
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.clone(), semibold(size), palette.ink);
+        let cursor = CCursor::new(CharIndex(self.expression.chars().count()));
+        let caret = galley.pos_from_cursor(cursor).min.x;
+        // Right aligned, unless that would hide the cursor.
+        let x = (area.right() - galley.size().x).max(area.left() + 2.0 - caret);
+        let origin = Pos2::new(x, area.center().y - galley.size().y / 2.0);
+        let response = ui.interact(area, ui.scope_id().with("expression"), Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, &text));
+        if response.clicked()
+            && !full.is_empty()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            self.move_to(galley.cursor_from_pos(pointer - origin).index.0);
+        }
+        let painter = ui.painter().with_clip_rect(area);
+        let height = galley.size().y;
+        painter.galley(origin, galley, palette.ink);
+        // At the end the cursor needs no mark: that is where typing goes.
+        if !self.tail.is_empty() {
+            painter.vline(
+                x + caret,
+                origin.y + 3.0..=origin.y + height - 3.0,
+                egui::Stroke::new(1.5_f32, palette.accent),
+            );
+        }
+    }
+
+    /// The whole expression, on both sides of the cursor.
+    fn full(&self) -> String {
+        format!("{}{}", self.expression, self.tail)
+    }
+
+    /// Puts the cursor before the character at `position`.
+    fn move_to(&mut self, position: usize) {
+        self.evaluated = false;
+        let full = self.full();
+        let byte = full
+            .char_indices()
+            .nth(position)
+            .map_or(full.len(), |(index, _)| index);
+        self.tail = full[byte..].to_owned();
+        self.expression = full;
+        self.expression.truncate(byte);
+    }
+
+    /// Moves the cursor for an arrow, Home or End key.
+    fn move_cursor(&mut self, key: Key) {
+        // After a result the first press goes back to editing the expression.
+        if self.result.take().is_some() {
+            self.evaluated = false;
+            if key != Key::Home {
+                return;
+            }
+        }
+        let cursor = self.expression.chars().count();
+        self.move_to(match key {
+            Key::ArrowLeft => cursor.saturating_sub(1),
+            Key::ArrowRight => cursor + 1,
+            Key::Home => 0,
+            _ => usize::MAX,
+        });
+    }
+
     /// The memory or history list that covers the keypad.
     fn show_panel(&mut self, ui: &mut Ui, keypad: Rect, memory: bool, palette: Palette) {
         ui.painter().rect_filled(keypad, 4.0, palette.layered);
@@ -280,51 +368,64 @@ impl Scientific {
             egui::ScrollArea::vertical()
                 .max_height(keypad.height() - 36.0)
                 .show(ui, |ui| {
-                    let mut selected = None;
-                    if memory {
-                        for value in &self.memory {
-                            let label = crate::localized(&rustcalc::format::scientific(value));
-                            if ui.button(label).clicked() {
-                                selected = Some(value.clone());
-                            }
-                        }
-                    } else {
-                        for (expression, value) in self.history.iter().rev() {
-                            let label = format!(
-                                "{} = {}",
-                                crate::localized(&tidy(expression)),
-                                crate::localized(&rustcalc::format::scientific(value))
-                            );
-                            if ui.button(label).clicked() {
-                                selected = Some(value.clone());
-                            }
-                        }
-                    }
-                    if (memory && self.memory.is_empty()) || (!memory && self.history.is_empty()) {
-                        ui.label(tr(if memory {
-                            "There's nothing saved in memory."
-                        } else {
-                            "There's no history yet."
-                        }));
-                    }
-                    if let Some(value) = selected {
-                        self.load(value);
+                    if self.list(ui, memory) {
                         self.panel = None;
                     }
                 });
             ui.horizontal(|ui| {
                 if ui.button(tr("Clear")).clicked() {
-                    if memory {
-                        self.memory.clear();
-                    } else {
-                        self.history.clear();
-                    }
+                    self.clear(memory);
                 }
                 if ui.button(tr("Close")).clicked() {
                     self.panel = None;
                 }
             });
         });
+    }
+
+    /// The entries of memory or history. A click loads one and returns true.
+    pub(crate) fn list(&mut self, ui: &mut Ui, memory: bool) -> bool {
+        let number = |v: &D| crate::group_number(&rustcalc::format::scientific(v));
+        let mut selected = None;
+        if memory {
+            for value in &self.memory {
+                if crate::entry(ui, None, &number(value), 18.0) {
+                    selected = Some(value.clone());
+                }
+            }
+        } else {
+            for (expression, value) in self.history.iter().rev() {
+                let expression = format!("{} =", crate::localized(&tidy(expression)));
+                if crate::entry(ui, Some(&expression), &number(value), 16.0) {
+                    selected = Some(value.clone());
+                }
+            }
+        }
+        if (memory && self.memory.is_empty()) || (!memory && self.history.is_empty()) {
+            ui.label(tr(if memory {
+                "There's nothing saved in memory."
+            } else {
+                "There's no history yet."
+            }));
+        }
+        let loaded = selected.is_some();
+        if let Some(value) = selected {
+            self.load(value);
+        }
+        loaded
+    }
+
+    pub(crate) fn clear(&mut self, memory: bool) {
+        if memory {
+            self.memory.clear();
+        } else {
+            self.history.clear();
+        }
+    }
+
+    /// Closes the panel over the keys and returns which one it was.
+    pub(crate) fn take_panel(&mut self) -> Option<bool> {
+        self.panel.take()
     }
 
     /// Typed keys, shortcuts, paste and copy.
@@ -341,6 +442,10 @@ impl Scientific {
                     ..
                 } => match key {
                     Key::Enter if !focused => self.calculate(),
+                    // Arrows move focus between keys once one has it.
+                    Key::ArrowLeft | Key::ArrowRight | Key::Home | Key::End if !focused => {
+                        self.move_cursor(key);
+                    }
                     Key::Escape => self.command("C"),
                     Key::Delete => self.command("CE"),
                     Key::Backspace => self.command("⌫"),
@@ -362,7 +467,7 @@ impl Scientific {
                         .current_value()
                         .as_ref()
                         .map(rustcalc::format::scientific)
-                        .unwrap_or_else(|| self.expression.clone()),
+                        .unwrap_or_else(|| self.full()),
                 )),
                 _ => {}
             }
@@ -381,6 +486,7 @@ impl Scientific {
             "!" => self.command("n!"),
             "²" => self.command("x²"),
             "³" => self.command("x³"),
+            "±" => self.command("±"),
             " " => {}
             // Letters spell names such as sin or pi, so they go in as typed
             // instead of acting as the constant keys.
@@ -390,7 +496,10 @@ impl Scientific {
                 }
                 self.push(text);
             }
-            _ => self.command(text),
+            // Other characters, such as letters of another keyboard layout,
+            // can't be part of an expression.
+            _ if text.chars().all(in_expression) => self.command(text),
+            _ => {}
         }
     }
 
@@ -400,19 +509,26 @@ impl Scientific {
         let number = rustcalc::format::pasted_number(text, russian());
         let text = match &number {
             Some(value) => literal(value),
-            None => text.trim().to_owned(),
+            None => {
+                let text = text.trim().trim_end_matches(['=', ' ']);
+                // Text that can't be an expression changes nothing.
+                if !text.chars().all(in_expression) {
+                    return;
+                }
+                text.to_owned()
+            }
         };
-        // After an operator or bracket the pasted text continues the
-        // expression; otherwise it replaces it.
-        let extends = self.result.is_none()
-            && self
-                .expression
-                .ends_with(['+', '-', '*', '/', '^', '%', '(', ';']);
+        // At a cursor inside the expression, and after an operator or
+        // bracket, the pasted text goes in; otherwise it replaces it.
+        let operator = self
+            .expression
+            .ends_with(['+', '-', '*', '/', '^', '%', '(', ';']);
+        let extends = self.result.is_none() && (operator || !self.tail.is_empty());
         if !extends {
             self.expression.clear();
         }
         self.result = None;
-        if extends && text.starts_with('-') {
+        if extends && operator && text.starts_with('-') {
             self.push(&format!("({text})"));
         } else {
             self.push(&text);
@@ -421,7 +537,7 @@ impl Scientific {
 
     /// Appends as much of `text` as the display keeps.
     fn push(&mut self, text: &str) {
-        let room = MAX_TYPED.saturating_sub(self.expression.len());
+        let room = MAX_TYPED.saturating_sub(self.expression.len() + self.tail.len());
         if text.len() <= room {
             self.expression.push_str(text);
         }
@@ -447,13 +563,14 @@ impl Scientific {
                     .trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ','))
                     .len();
                 self.expression.truncate(end);
-                if end != 0 {
+                if end != 0 && self.tail.is_empty() {
                     self.expression.push('0');
                 }
             }
             "C" => {
                 self.result = None;
                 self.expression.clear();
+                self.tail.clear();
             }
             "⌫" => {
                 self.result = None;
@@ -463,7 +580,7 @@ impl Scientific {
             "π" | "e" => {
                 let constant = if text == "π" { "pi" } else { "e" };
                 self.term(constant);
-                if self.expression == constant {
+                if self.expression == constant && self.tail.is_empty() {
                     self.evaluated = false;
                     self.result = Some(self.evaluate_input(constant));
                 }
@@ -530,7 +647,12 @@ impl Scientific {
                 &['+', '-', '*', '/', '^', '(', ';', '%', ',']
             };
             let token = self.expression.rsplit(separators).next().unwrap_or("");
-            if token.contains('.') || (russian() && token.contains(',')) {
+            // The number may go on after the cursor.
+            let after = |c: char| c.is_ascii_digit() || c == '.' || (c == ',' && russian());
+            let following =
+                &self.tail[..self.tail.len() - self.tail.trim_start_matches(after).len()];
+            let number = format!("{token}{following}");
+            if number.contains('.') || (russian() && number.contains(',')) {
                 return;
             }
             if token.is_empty() {
@@ -573,12 +695,13 @@ impl Scientific {
     fn current_value(&self) -> Option<D> {
         self.result
             .clone()
-            .unwrap_or_else(|| self.evaluate_input(&self.expression))
+            .unwrap_or_else(|| self.evaluate_input(&self.full()))
             .ok()
     }
 
     fn load(&mut self, value: D) {
         self.expression = literal(&value);
+        self.tail.clear();
         self.evaluated = false;
         self.result = Some(Ok(value));
     }
@@ -618,7 +741,7 @@ impl Scientific {
                 self.push(")");
             }
         }
-        if self.expression.is_empty() && text != "-" {
+        if self.expression.is_empty() && self.tail.is_empty() && text != "-" {
             self.push("0");
         }
         self.push(text);
@@ -649,6 +772,8 @@ impl Scientific {
             }
         }
         self.evaluated = true;
+        let tail = std::mem::take(&mut self.tail);
+        self.expression.push_str(&tail);
         let mut expression = self.expression.trim().to_string();
         if expression.is_empty() {
             return;
@@ -674,7 +799,10 @@ impl Scientific {
     }
 
     fn prefix_binary(&mut self, function: &str) {
-        if let Some(value) = self.current_value() {
+        if !self.tail.is_empty() {
+            // The operand before the cursor becomes the first argument.
+            self.wrap(&format!("{function}("), ";");
+        } else if let Some(value) = self.current_value() {
             self.expression = format!("{function}({value};");
             self.result = None;
         }
@@ -684,6 +812,18 @@ impl Scientific {
         self.wrap(&format!("{function}("), ")");
     }
     fn wrap(&mut self, prefix: &str, suffix: &str) {
+        if !self.tail.is_empty() {
+            // Inside an expression only its text changes, around the operand
+            // before the cursor.
+            let start = last_operand(&self.expression);
+            if start < self.expression.len() {
+                self.expression.insert_str(start, prefix);
+                self.push(suffix);
+            } else if prefix != "(" {
+                self.push(prefix);
+            }
+            return;
+        }
         if self.result.is_none() {
             let start = last_operand(&self.expression);
             if start > 0 && start < self.expression.len() {
@@ -711,6 +851,16 @@ impl Scientific {
             Some(memory)
         };
     }
+}
+
+/// Whether a character can be part of an expression.
+fn in_expression(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c.is_whitespace() || "_+-*/%^()!.,;²³π√∛−×÷·".contains(c)
+}
+
+/// The size of the big line's text, larger in a wide window.
+fn largest_text(width: f32) -> f32 {
+    if width >= 480.0 { 34.0 } else { 24.0 }
 }
 
 /// Longest expression that typing builds. Results used again can be longer.
@@ -936,6 +1086,80 @@ mod tests {
         assert_eq!(press("2 × 3 ± x² ="), "18");
         // A result of more digits than the old limit can be used again.
         assert_eq!(press("1 0 0 0 n! = ÷ 9 9 9 n! ="), "1000");
+    }
+
+    #[test]
+    fn ignores_characters_that_expressions_cannot_hold() {
+        crate::Language::English.activate();
+        let mut c = typed("2+ы$?3#");
+        assert_eq!(c.expression, "2+3");
+        for text in ["$5 and ы", "{1}"] {
+            c.paste(text);
+            assert_eq!(c.expression, "2+3", "{text}");
+        }
+        c.calculate();
+        c.typed("ы");
+        assert_eq!(shown(&c), "5");
+        c.paste("2 × 3 =");
+        c.calculate_once();
+        assert_eq!(shown(&c), "6");
+        crate::Language::System.activate();
+    }
+
+    #[test]
+    fn edits_at_the_cursor() {
+        crate::Language::English.activate();
+        let mut c = typed("12+34");
+        c.move_cursor(Key::ArrowLeft);
+        c.move_cursor(Key::ArrowLeft);
+        c.command("⌫");
+        c.typed("*");
+        assert_eq!((c.expression.as_str(), c.tail.as_str()), ("12*", "34"));
+        c.move_cursor(Key::Home);
+        c.typed("(");
+        c.move_cursor(Key::End);
+        c.typed(")");
+        assert_eq!(c.full(), "(12*34)");
+        c.calculate();
+        assert_eq!(shown(&c), "408");
+        // The first press after a result goes back to the expression.
+        c.move_cursor(Key::ArrowLeft);
+        assert_eq!((c.result.is_none(), c.tail.as_str()), (true, ""));
+        for _ in 0..4 {
+            c.move_cursor(Key::ArrowLeft);
+        }
+        c.command("√x");
+        assert_eq!(
+            (c.expression.as_str(), c.tail.as_str()),
+            ("(sqrt(12)", "*34)")
+        );
+        c.calculate();
+        assert!(shown(&c).starts_with("117.77"), "{}", shown(&c));
+        let mut c = typed("1.5");
+        c.move_cursor(Key::ArrowLeft);
+        c.move_cursor(Key::ArrowLeft);
+        c.typed(".");
+        assert_eq!(c.full(), "1.5");
+        c.command("C");
+        assert_eq!(c.full(), "");
+        crate::Language::System.activate();
+    }
+
+    #[test]
+    fn groups_the_digits_of_results_only() {
+        crate::Language::English.activate();
+        let mut c = typed("1234*1000");
+        assert_eq!(c.full(), "1234*1000");
+        c.calculate();
+        assert_eq!(c.shown_result().as_deref(), Some("1,234,000"));
+        c.typed("-");
+        assert_eq!(c.full(), "1234000-");
+        crate::Language::Russian.activate();
+        let mut c = typed("0-1234,5=");
+        assert_eq!(c.shown_result().as_deref(), Some("−1\u{a0}234,5"));
+        c.fixed = true;
+        assert_eq!(c.shown_result().as_deref(), Some("−1,2345e+3"));
+        crate::Language::System.activate();
     }
 
     #[test]
