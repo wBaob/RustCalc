@@ -2,6 +2,34 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
+## Unreleased
+
+### Fixed
+
+- Draw flat lines such as `y=3`, which vanished at 100% display scale, and use one scale for both graph axes, so circles look round.
+- Keep full precision in `ln`, `asin`, `sinh` and `cosh`: `floor(exp(ln(3)))` gave 2 and `e^ln(5)-5` was not 0.
+- Give Programmer operators the precedence of Windows Calculator, so `2 + 3 × 4` is 14, and keep typing after ± in decimal.
+- Keep the button that leaves the pinned view off the equation.
+- Ignore characters in Scientific that an expression can't hold.
+- Name all Russian converter units in the same form.
+- Enter graph keypad keys at the cursor.
+
+### Added
+
+- Edit inside a Scientific expression with Left, Right, Home, End or a click; long expressions scroll instead of shrinking.
+- Group the digits of Scientific results, history and memory.
+- Zoom graphs with Ctrl+wheel and a pinch.
+- Remember the window position and the units of each converter.
+- Keep Scientific history and memory beside the keys in a wide window, with a larger result.
+- In the CLI, note how `1,000` was read in English, accept `hex`, `oct` and `bin` in any case and after `a =`, and add `--licenses`.
+- Show the licenses of built-in libraries in Settings and include them in the ZIP.
+
+### Changed
+
+- The programs built from source are now `rustcalc-gui` and `rustcalc-cli`. The release files keep their names.
+- The app draws with Windows fonts only, which makes it smaller.
+- Release files get a build record that `gh attestation verify` checks.
+
 ## [2.9.0](https://github.com/wBaob/RustCalc/releases/tag/v2.9.0)
 
 ### Fixed
