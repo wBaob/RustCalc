@@ -2,7 +2,7 @@
 
 Versions below correspond to the original commits and package versions in Cargo.toml.
 
-## Unreleased
+## [2.9.0](https://github.com/wBaob/RustCalc/releases/tag/v2.9.0)
 
 ### Fixed
 
