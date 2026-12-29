@@ -96,7 +96,7 @@ jobs:
       # Lets anyone check that a downloaded file was built here, with
       # gh attestation verify RustCalc.exe --repo wBaob/RustCalc
       - name: Attest the files
-        uses: actions/attest-build-provenance@ATTEST_SHA # v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: dist/*
       - name: Publish
